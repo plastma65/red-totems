@@ -52,9 +52,10 @@ công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
 | `lab` | the vulnerable app, the canary and their name server | `cryptography`, `containers` |
 | `controller` | one run: supervises, renews the lease, seals the log | all of the above |
 | `models` | one small interface, with hosted, self-hosted and fake implementations | provider SDKs |
-| `agent` | the loop: model, tools, budgets | `models`, `controller`, `proof` |
-| `proof` | the form of a finding, and what its answers prove | `cvss`, `cwe` |
-| `replay` | repeats findings without a model, as a task for `controller` | `controller`, `proof` |
+| `agent` | the loop: model, tools, budgets | `models`, `controller`, `proof`, `evidence` |
+| `proof` | the form of a finding, and whether an answer meets its expectations | `cvss` |
+| `evidence` | the rules by which code confirms a kind of weakness | `proof`, `cwe` |
+| `replay` | repeats findings without a model, as a task for `controller` | `controller`, `proof`, `evidence` |
 | `cvss`, `cwe` | CVSS v4.0 base scores; CWE to OWASP Top 10 | standard library only |
 | `report` | Vietnamese and English Markdown, JSON | standard library, `replay`, `proof` |
 
@@ -220,19 +221,23 @@ Settled while building it:
   It accepts only findings whose hash is in a sealed log of the same engagement.
 - The same expectations are put to the attack and to the control, so a model cannot make a control that fails for a reason
   of its own. Each has its own cookies, and only the last answer counts.
-- A control that could not rule out the harmless explanation confirms nothing, and the finding stays `unverified`. For a
-  missing access check only the identical request with another login, or none, counts: code cannot know what is public on
-  purpose. So the lab's open notes stay `unverified`, and its other three weaknesses are confirmed.
+- What the model wrote never confirms a finding. The first version did that, and it confirmed false findings about safe apps,
+  because a model chooses expectations that hold. Now code puts values of its own into the one input in which attack and
+  control differ. There are rules for cross-site scripting, open redirects and SQL injection.
+- All other kinds stay `unverified`, rather than `confirmed` with a careful wording: people read the status first.
+- Missing access checks are never confirmed. A correct page behind a login gives the same answers, and code cannot know whose
+  data it is. So the lab's open notes stay `unverified`, and its other three weaknesses are confirmed.
+- The second round has another order, so that servers which answer in turn do not look like a weakness.
 - What the proxy tells the controller decides whether a request was let through. A target can imitate a refusal.
 - A refusal, a server error of the control or an answer from a gateway proves nothing either way: `unverified`.
-- A replay can change data: `POST` is sent as the finding says, up to twice. The manifest's rules hold, the command names
+- A replay can change data: `POST` is sent as the finding says and with code's own values, up to 12 times. The manifest's rules hold, the command names
   those requests beforehand, and the report marks the findings. There is no switch for it.
 - CVSS uses the base metrics only. All 104,976 vectors score as in Red Hat's `cvss` library, which was used only to compare.
 - CWE maps to the OWASP Top 10:2025.
 - Reports are written without a template library. Words of the model or the target appear only as code. Hidden are secrets by
-  name, by look, and whatever only the target said. That is a guess, so a person has to read a report before it is sent.
+  name, by look, parts of credentials, and whatever only the target said. That is a guess, so a person has to read a report before it is sent.
 - An independent model that reviews what a finding means was planned as a control, and is not built.
-- Evidence: `tests/test_replay.py`, `tests/test_report.py` with `tests/golden/`, `tests/test_cvss.py` and
+- Evidence: `tests/test_replay.py`, `tests/test_evidence.py` (safe and weak apps), `tests/test_report.py` with `tests/golden/`, `tests/test_cvss.py` and
   `tests/test_run_docker.py` (agent, two replays and the report in the lab).
 
 ### M5. Eval suite, then v0.1 (lab only)

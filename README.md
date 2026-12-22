@@ -65,8 +65,8 @@ flowchart LR
    address, and connects to exactly that address.
 5. The controller stores each decision in the audit log, refusals included. Only then may the request leave.
 6. At the end the log is sealed with the operator's key. Its final hash goes to the client.
-7. In a second run, code repeats each finding without a model: its requests twice, and a harmless comparison (the control)
-   twice. The report says what was confirmed, what was not, and why.
+7. In a second run, code repeats each finding without a model: its requests, a harmless comparison (the control), and
+   for some kinds of weakness a test with values of its own. The report says what was confirmed, what was not, and why.
 
 ### Safeguards
 
@@ -81,7 +81,7 @@ flowchart LR
 | The log is edited, cut or reordered | Each line holds the hash of the one before it, and the last hash is signed. |
 | The agent runs on and on, or gets expensive | Budgets for time, steps and spend are held by code outside the model. |
 | The client's data goes to a model they did not agree to | The manifest names the kinds of model allowed. Any other is refused before the first call. |
-| The agent reports a weakness that is not there | Code repeats it through the same proxy. It counts as confirmed only if the evidence is there twice and the control does not show it. |
+| The agent reports a weakness that is not there | Code repeats it through the same proxy. It counts as confirmed only if the evidence is there twice, the control does not show it, and values that code itself put into the input show this kind of weakness. |
 | Words of the model or the target attack the report's reader | They appear only inside code, where links, images and HTML do not work, with unprintable characters spelled out. |
 | The model's API key leaks | Only the controller has it. It reaches no container, log or transcript. |
 | Someone signs their own permission | Only keys the operator registered beforehand count. |
@@ -204,23 +204,33 @@ cost is known only afterwards, so rely on steps and time there.
 
 | Result | Meaning |
 |---|---|
-| `confirmed` | The evidence was there twice in a row, and the control did not show it. |
-| `not_reproduced` | The evidence was missing, came only once, or the control showed it too. |
+| `confirmed` | Code itself showed this kind of weakness at this input, twice. |
+| `not_reproduced` | The evidence was missing, came only once, or the harmless control showed it too. |
 | `unverified` | Code could not decide. The finding may be real, and a person has to look at it. The report gives the reason. |
 
-- The same conditions are put to the attack and to its control, so a control cannot fail for a reason of its own.
-- **Code cannot know whether an answer was meant to be public.** A missing access check is confirmed only if the identical
-  request is refused with another login or without one. Otherwise it stays `unverified`, even if it is real: in the lab, that
-  is so for the note that anyone can read.
-- A finding also stays `unverified` if the proxy refused one of its requests, if no usable answer came, or if its control asks
-  for something else than the attack.
-- "Confirmed" is about the evidence. What it means for the business, and whether it is intended, is for a person to judge.
-- **A replay can change data.** It sends what the finding says, `POST` included, up to twice for the attack and twice for the
-  control, and names those requests before it starts. The manifest's rules hold as they do for the agent: `PUT`, `PATCH` and
-  `DELETE` need an entry in `state_changes`, and `deny_paths` always wins.
+The agent's own evidence is never enough for `confirmed`: that two requests are answered differently is true of every search
+page. So code puts values of its own into the one input in which attack and control differ. It has a rule for three kinds:
+
+| Kind | Confirmed if |
+|---|---|
+| Cross-site scripting | an HTML element with a random name and an event handler comes back as a working part of an HTML page |
+| Open redirect | a random address becomes the target of the redirect, resolved as a browser does it |
+| SQL injection | the evidence is there with added conditions that are true, and gone with ones that are false |
+
+- **Every other kind stays `unverified`**, even if it is real and its evidence repeats. That includes SQL injection that shows only
+  in an error message or in the time an answer takes.
+- **Missing access checks are never confirmed.** Code cannot know who was meant to see an answer: a page behind a login that
+  works correctly looks the same. In the lab, that is so for the note that anyone can read.
+- A finding also stays `unverified` if the proxy refused one of its requests, if no usable answer came, or if its control differs
+  from the attack in more than one input.
+- "Confirmed" is about the kind of weakness and the input. Title, impact, severity and fix are the agent's words. Whether the
+  behaviour is intended, and what it means for the business, is for a person to judge.
+- **A replay can change data.** It sends what the finding says, `POST` included, and names those requests before it starts. For
+  each request of a finding it sends up to 12, partly with values of its own. The manifest's rules hold as they do for
+  the agent: `PUT`, `PATCH` and `DELETE` need an entry in `state_changes`, and `deny_paths` always wins.
 - The model proposes a CWE and a CVSS v4.0 vector. Code computes the score, from the base metrics only.
-- The report leaves out what only the target said, values with names such as `password` or `token`, and words that look like
-  generated secrets. **These rules can miss some, so read the report before you send it.**
+- The report leaves out what only the target said, values with names such as `password` or `token`, credentials also where only a
+  part of them is quoted, and words or parts of an address that look like generated secrets. Names count in English and Vietnamese. **These rules can miss some, so read the report before you send it.**
 
 ## What it does not protect against
 
@@ -245,9 +255,9 @@ Limits to know about:
 - `transcript.jsonl` holds the whole conversation with the model, and so whatever the target answered, passwords
   included. `findings.jsonl`, `answers.jsonl` and `results.json` can hold such data too. Delete them when the manifest's
   `retention_days` are over; nothing does that for you yet.
-- Some weaknesses cannot be confirmed: those that show only in a browser, in the time an answer takes, or with a value from
-  an earlier answer other than a cookie, such as a CSRF token.
-- Findings from runs made before M4 cannot be replayed.
+- Most kinds of weakness cannot be confirmed by code, see [What a result means](#what-a-result-means). Nor can those that need a
+  value from an earlier answer other than a cookie, such as a CSRF token.
+- Findings from runs made before M4 cannot be replayed, and results of replays from before the rules above cannot be reported.
 - If the proxy does not see the lease renewed within 6 seconds, the run ends with `proxy_stopped`. A model that uses every
   core of the same machine can cause this. Ollama on Windows runs its `llama-server` process at a raised priority, ahead
   of Docker: set it to "Below normal" in the Task Manager after the model has loaded, or run the model on another machine.

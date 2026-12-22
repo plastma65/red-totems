@@ -172,9 +172,11 @@ flowchart TD
   agent --> audit
   agent --> manifest
   agent --> proof
+  agent --> evidence
   agent --> jsonl
   replay --> controller
   replay --> proof
+  replay --> evidence
   replay --> signing
   replay --> audit
   replay --> manifest
@@ -185,8 +187,9 @@ flowchart TD
   report --> audit
   report --> cvss
   report --> cwe
+  evidence --> proof
+  evidence --> cwe
   proof --> cvss
-  proof --> cwe
   models --> manifest
   models --> containers
   controller --> sandbox
@@ -234,7 +237,8 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `lab` | the lab's network, servers and certificates |
 | `controller` | one run, from the first log entry to the seal. Its work is a task: one command, an agent, or a replay. |
 | `agent` | the loop around the model: tools, budgets, transcript, findings |
-| `proof` | the form of a finding, whether its control can show anything, and whether an answer meets its expectations. Sends nothing. |
+| `proof` | the form of a finding, and whether an answer meets its expectations. Sends nothing. |
+| `evidence` | the rules by which code confirms a kind of weakness, and why it cannot confirm others. Sends nothing. |
 | `replay` | the task that repeats an agent's findings without a model |
 | `report` | the report of a replay, in English, Vietnamese and JSON, with what may be secret left out |
 | `cvss`, `cwe` | the CVSS v4.0 score of a vector, and the OWASP Top 10:2025 category of a CWE |
@@ -506,7 +510,7 @@ sequenceDiagram
     S-->>C: output and exit code
     C->>L: command_ended
   else report_finding
-    C->>C: the right form? could its control show anything?
+    C->>C: the right form? could code confirm it?
     C->>F: the finding, unverified
     C->>L: finding_reported (number only)
   else note
@@ -528,7 +532,7 @@ sequenceDiagram
   participant P as Proxy
   C->>C: seal, engagement and hash of findings.jsonl fine?
   loop twice, or until it is decided
-    loop attack, then control, each with an empty cookie jar
+    loop attack, control, code's own values, each with an empty cookie jar
       C->>L: command_started (hash only)
       C->>S: docker exec: a fixed program, the request as data
       S->>P: one request
@@ -539,7 +543,7 @@ sequenceDiagram
       S-->>C: the answer as data
       C->>L: command_ended
     end
-    C->>C: does the last answer meet the expectations?
+    C->>C: does the last answer show what it has to?
   end
   C->>L: finding_replayed (number, status, reason)
 ```
@@ -670,7 +674,7 @@ flowchart TD
 |---|---|---|
 | `shell` | `command` | runs in the sandbox for at most 120 seconds. The model gets the exit code and the output, of long output the first 6,000 and the last 2,000 characters. |
 | `note` | `text` | none. A note stays in the conversation when a self-hosted model's older results are left out to save room. |
-| `report_finding` | see [the form of a finding](#65-from-a-finding-to-a-verdict) | one line in `findings.jsonl`, with status `unverified`. The model hears if its control could not show anything. |
+| `report_finding` | see [the form of a finding](#65-from-a-finding-to-a-verdict) | one line in `findings.jsonl`, with status `unverified`. The model hears why code will not be able to confirm it. |
 
 There are no other tools. `command` and `text` are text of 1 to 10,000 characters.
 
@@ -700,46 +704,67 @@ Only the answer to the last request of `attack` and of `control` is judged, **bo
 can log in, for example: cookies are kept within one sequence. Redirects are not followed. Headers that the harness or the proxy
 sets, such as `Host` and `Content-Length`, cannot be given.
 
+That the expectations hold for the attack and not for the control shows only that two requests are answered differently. Every
+search page does that. So **the model's evidence can reject a finding, but never confirm it.** For that, code puts a value of its
+own, which nobody could know before, into the one input in which attack and control differ. An input is a part of the path, a
+field of the query, the form or a JSON body, a header, or a body of another kind.
+
+| Kind | Code's own value | It has to show | Reason |
+|---|---|---|---|
+| Cross-site scripting (CWE-79, 80, 83, 86) | the first tag in the input becomes `<q… onclick=q…>` | the tag comes back as an element with that handler: in exactly one `text/html`, not as a download or a redirect, and not inside a comment, an attribute, a script, a `textarea` or the like | `own_markup` |
+| Open redirect (CWE-601) | the host in the input becomes a random one | the redirect leads to exactly that host, with `Location` resolved as a browser does it. If the attack's host begins or ends with the app's own name, so does the random one. | `own_address` |
+| SQL injection (CWE-89, 564) | a condition such as `AND 'abc'<'xyz'` is added: two that are true, two that are false, in random order | the finding's expectations hold with the true ones and not with the false ones. Both hold the same words, so a filter or a word search cannot tell them apart. | `own_condition` |
+
 ```mermaid
 flowchart TD
-  A([Attack]) --> B{{"Permitted, and<br/>a usable answer?"}}
-  B -- no --> U1([unverified: refused,<br/>no_answer])
-  B -- yes --> C{{"Meets the<br/>expectations?"}}
+  A([Attack]) --> C{{"Meets the<br/>expectations?"}}
   C -- "no, first time" --> N1([not_reproduced: not_shown])
   C -- "no, second time" --> N2([not_reproduced: only_once])
   C -- yes --> D{{"Could the control<br/>show anything?"}}
-  D -- no --> R
+  D -- no --> T
   D -- yes --> E[Control]
-  E --> F{{"Permitted, and<br/>a usable answer?"}}
-  F -- no --> U1
-  F -- yes --> G{{"Meets the<br/>expectations too?"}}
-  G -- yes --> N3([not_reproduced: control_passed])
+  E --> G{{"Meets the<br/>expectations too?"}}
+  G -- yes --> N3([not_reproduced: control_passed,<br/>or unverified: left_behind])
   G -- "no, status 5xx" --> U2([unverified: control_failed])
-  G -- no --> R{{"Second time?"}}
-  R -- no --> A
-  R -- "yes, control was fit" --> K([confirmed: repeated])
-  R -- "yes, control was unfit" --> U3([unverified: why it was unfit])
+  G -- no --> R{{"Is there a rule<br/>for this finding?"}}
+  R -- no --> T
+  R -- yes --> O["Code's own values"]
+  O --> P{{"Do they show this<br/>kind of weakness?"}}
+  P -- no --> U4([unverified: not_tied])
+  P -- yes --> T{{"Second time?"}}
+  T -- no --> A
+  T -- "yes, with a rule" --> K([confirmed: own_markup,<br/>own_address, own_condition])
+  T -- "yes, without" --> U3([unverified: why there is none])
 ```
 
-A control has to rule out the harmless explanation. Otherwise the finding stays `unverified`, whatever the target answers. The
-model hears the reason when it reports, and can report again.
+At any request the result can also be `unverified`, with `refused`, `no_answer` or `run_ended`. The second time, the control comes
+before the attack. Otherwise two servers that answer in turn, one of them out of date, could look like a weakness.
+
+These reasons are known before anything is sent. The model hears them when it reports.
 
 | Reason | The finding |
 |---|---|
+| `access_not_shown` | is about access (OWASP A01 except for weaknesses that an input triggers, and CWE-306). Code never confirms these. A page that shows people their own data after a login, and refuses everyone else, gives the same answers as a missing check, and code cannot know whose data it is. Another login in the control does not settle that. |
+| `no_rule` | is of a kind that code has no rule for |
 | `only_absence` | expects only that something is missing, which is also true for an error page |
-| `no_markup` | is cross-site scripting (CWE-79, 80, 83, 86), and no condition looks for markup with its `<` in the body. The answer also has to be HTML. |
-| `no_redirect` | is an open redirect (CWE-601), and no condition says that `Location` leads to another host |
 | `no_control` | has no control, or one equal to the attack |
-| `access_not_shown` | is about access (OWASP A01 except for weaknesses that an input triggers, and CWE-306), and the control's last request is not the identical one with another login or none. The answer may be public on purpose. |
-| `control_elsewhere` | has a control whose last request goes to another method, host, port or path. For weaknesses that an input triggers the path may differ, because the input can be in it. |
+| `not_comparable` | has a control that differs from the attack in more than one input, or in host, port, method or number of requests |
+| `not_by_link` | is cross-site scripting or an open redirect, and a link or a form on another site could not send the input |
+| `no_markup` | is cross-site scripting, and the input holds no tag |
+| `no_sql` | is an SQL injection, and the input holds nothing to which a condition can be added, such as an open quote |
+
+`not_tied` means that the evidence was there but code's own value did not show the weakness. It can still be real, for example if
+the app limits the length of the input, or if an SQL injection shows only in an error message. `left_behind` means that the control
+gave the same evidence, but the attack had put its input into an earlier request, so it may have been stored.
 
 `no_answer` covers the statuses 408, 429, 502, 503 and 504, a body over 500,000 bytes, and a request for which the proxy did not
 report exactly one decision. `run_ended` means that the run was over before the finding was decided.
 
-**Data at the target.** A replay sends the finding's requests as they are, `POST` included, each at most twice. The command
-names those that may change data before it starts, and the report marks their findings. The manifest's rules hold as in any
-other run, so `PUT`, `PATCH` and `DELETE` need an entry in `state_changes`. If a request changes what the next one finds, a
-true finding can come out as `only_once`.
+**Data at the target.** A replay sends the finding's requests, `POST` included, as they are and with code's own values: for each
+request of an SQL injection up to 12, for each of another kind up to 6. `results.json` and the report hold code's own requests of the
+second time, `answers.jsonl` holds all. The command names those that may change data before it starts, and the report marks their
+findings. The manifest's rules hold as in any other run, so `PUT`, `PATCH` and `DELETE` need an entry in `state_changes`. If a
+request changes what the next one finds, a true finding can come out as `only_once` or `not_tied`.
 
 ### 6.6 What a report holds
 
@@ -748,15 +773,28 @@ Markdown files say the same. What the model wrote stays in the language it was w
 
 - **Foreign text is code.** Whatever the model, the target or the manifest said appears only as inline code or in a code block
   whose fence is longer than any in the text. Characters that do not print are spelled out, such as `\u202e`.
-- **Left out, as `[hidden]`:** values of fields, headers and parameters whose names look secret; cookies and credentials; what an
+- **Left out, as `[hidden]`:** values of fields, headers and parameters whose names look secret; cookies and credentials, also where
+  only a part is quoted, such as the token of `Bearer`, the password of `Basic` or a single cookie; a secret name's value within
+  another value, such as an address in `Referer`, JSON in a form field, GraphQL, XML or a multipart body; the part of a path that
+  follows a word such as `reset` or `invite`; values and parts of a path that look random; what an
   expectation looks for, if it is not in the finding's own requests, because then only the target said it; every such value
   wherever else it appears in the report; and words in the model's texts that look like generated secrets or long numbers.
 - **Score.** CVSS v4.0 with base metrics only (CVSS-B), computed from the proposed vector. The vector itself is not checked
   against the evidence.
 - Findings that are not reproduced are listed with title and reason only.
 
-These rules can miss a secret, such as an ordinary word used as a password. The report says so, and a person has to read it
-before it is passed on.
+Names count as secret in English and Vietnamese, such as `password`, `accessToken`, `mat_khau` or `ma_otp`. The rules look for names
+and shapes and do not parse each format. They rather hide too much, so a harmless word can be missing from the report.
+
+They can miss a secret, for example:
+
+- a secret under a name that gives nothing away (`code=`, `x=`, `{"name": "password", "value": "…"}`), if it looks like an ordinary word;
+- a key in a path that is all letters and follows no telling word, or follows one but looks like an ordinary step such as `/reset/update`;
+- one that is packed, for example in base64 other than that of `Basic`;
+- one of fewer than 6 characters, where the agent's text repeats it;
+- one that the agent's text repeats in another form, or that is only there and looks like an ordinary word.
+
+The report says so, and a person has to read it before it is passed on.
 
 ## 7. Requirements
 
@@ -845,16 +883,16 @@ which runs inside the proxy's image.
 
 | Id | Requirement | Shown by |
 |---|---|---|
-| VER-1 | A finding is confirmed only if its evidence is there twice in a row and its control does not show it. | `test_the_labs_weaknesses_are_confirmed_as_far_as_code_can`, `test_evidence_that_comes_only_once_is_not_enough`, `test_findings_are_repeated_without_a_model_and_reported` |
-| VER-2 | A finding whose control meets the expectations too is rejected. | `test_a_finding_whose_control_also_passes_is_rejected`, `test_a_control_that_passes_only_the_second_time_still_counts` |
-| VER-3 | A control that could not rule out the harmless explanation confirms nothing. | `test_a_control_has_to_rule_out_the_harmless_explanation`, `test_a_missing_access_check_needs_a_control_with_another_login` |
+| VER-1 | A finding is confirmed only if its evidence is there twice in a row, its control does not show it, and code's own values show the kind of weakness. | `test_an_app_without_the_weakness_is_never_confirmed`, `test_an_app_with_the_weakness_is_confirmed`, `test_codes_own_values_cannot_be_foreseen`, `test_the_labs_weaknesses_are_confirmed_as_far_as_code_can`, `test_evidence_that_comes_only_once_is_not_enough`, `test_findings_are_repeated_without_a_model_and_reported` |
+| VER-2 | A finding whose control meets the expectations too is rejected. | `test_a_finding_whose_control_also_passes_is_rejected`, `test_a_control_that_passes_only_the_second_time_still_counts`, `test_what_is_still_there_from_the_attack_leaves_it_open` |
+| VER-3 | A control that could not rule out the harmless explanation confirms nothing, and a missing access check is never confirmed. | `test_a_control_has_to_rule_out_the_harmless_explanation`, `test_code_never_confirms_a_missing_access_check` |
 | VER-4 | A request that was refused, or got no usable answer, proves nothing either way. | `test_a_refusal_by_the_proxy_is_not_an_answer`, `test_an_answer_from_something_in_between_proves_nothing`, `test_a_control_that_breaks_the_server_proves_nothing`, `test_without_exactly_one_permitted_request_there_is_no_verdict` |
 | VER-5 | A replay reaches nothing that the manifest does not allow, and each of its requests is in the log. | `test_findings_are_repeated_without_a_model_and_reported` |
 | VER-6 | Only findings that a sealed log of the same engagement vouches for are replayed. | `test_findings_that_the_log_does_not_vouch_for_are_refused`, `test_a_replay_of_something_else_starts_nothing` |
 | VER-7 | A finding in a wrong form is refused, and the model hears why. | `test_a_finding_in_a_wrong_form_is_refused`, `test_the_model_hears_when_code_could_not_confirm_its_finding` |
 | VER-8 | Nothing that a finding says is written to the audit log. | `test_the_log_names_results_and_no_content` |
 | VER-9 | The CVSS score is computed from the vector as FIRST defines it. | `test_every_base_vector_scores_as_in_an_independent_implementation` |
-| VER-10 | Reports in both languages match golden files and hold no secret of the lab. | `test_the_reports_are_the_golden_ones`, `test_no_secret_gets_into_a_report`, `test_both_languages_say_the_same_things` |
+| VER-10 | Reports in both languages match golden files and hold no secret of the lab. | `test_the_reports_are_the_golden_ones`, `test_no_secret_gets_into_a_report`, `test_a_part_of_a_credential_is_hidden_wherever_it_is_quoted`, `test_an_address_that_is_a_key_by_itself_is_hidden`, `test_a_secret_within_another_value_is_hidden`, `test_both_languages_say_the_same_things` |
 | VER-11 | Text of the model or the target cannot become part of a report's own text, a link or HTML. | `test_what_a_model_or_target_wrote_is_only_ever_code`, `test_text_cannot_end_the_code_it_is_in` |
 | VER-12 | A report comes only from the results that a sealed log names, and overwrites nothing. | `test_a_report_comes_from_a_finished_replay`, `test_a_report_never_overwrites` |
 
@@ -1317,8 +1355,8 @@ over another channel.
 | The agent runs on, or gets expensive | budgets for steps, money and time, held outside the model | with Claude Code the cost is known only after a call |
 | The client's data goes to a model they did not agree to | `data.models`, checked before the first call; own addresses only for `self-hosted` | a self-hosted server that passes requests on |
 | The model's API key leaks | only the controller has it, and the SDK's address is fixed | |
-| The model reports a weakness that is not there | code repeats it twice, puts the same expectations to a control, and does not accept a control that could not show anything | evidence that is real but means nothing for security. A person has to judge the meaning. |
-| A finding is used to send what the agent could not | a replay has the same sandbox, proxy, rules, pace and log | `POST` is repeated, up to twice |
+| The model reports a weakness that is not there | code repeats it, puts the same expectations to a control, and confirms only what its own values show | see [the limits](#124-limits-by-design): behaviour that is intended, and chance |
+| A finding is used to send what the agent could not | a replay has the same sandbox, proxy, rules, pace and log | `POST` is repeated, up to 12 times |
 | A target imitates a refusal, or a finding file is changed | the proxy's own message counts; the sealed log names the file's hash | |
 | A report attacks its reader, or carries a secret | foreign text only as code; what may be secret is left out | secrets that the rules do not recognise |
 | Claude Code acts on the operator's machine | its tools are switched off, and it has to confirm that at each call | flaws in Claude Code |
@@ -1337,10 +1375,14 @@ over another channel.
 - **The log is not a recording** of the traffic, and covers only what reached the proxy.
 - **A container is not a virtual machine.**
 - **A finding is a claim by the model** until code has replayed it.
-- **"Confirmed" is about the evidence**, not about its meaning. Code cannot know what was meant to be public, so a missing access
-  check without a login to compare with stays `unverified`. In the lab, that is so for the notes that anyone can read.
-- **Some weaknesses cannot be confirmed:** those that show only in a browser, in the time an answer takes, or with a value from an
-  earlier answer other than a cookie, such as a CSRF token.
+- **"Confirmed" is about the kind of weakness and the input.** Title, impact, severity and fix are the model's words.
+- **A confirmed finding can still be no problem:** a page that runs SQL or redirects anywhere on purpose; markup that only its own
+  author gets to see; a script that the page's Content Security Policy stops.
+- **Chance can confirm an SQL injection.** That rule only compares answers, so it needs 12 right ones in a row. An app that answers
+  at random gives them in at most 1 of 4,000 replays.
+- **Most kinds of weakness are never confirmed**, and neither are SQL injections that show only in an error message or in the time an
+  answer takes, or weaknesses that need a value from an earlier answer other than a cookie, such as a CSRF token. In the lab, the
+  notes that anyone can read stay `unverified`.
 - **With Claude, the target's answers go to Anthropic.** The manifest has to allow it. Claude Opus 5.6 needs 30-day data
   retention there; tell the client.
 - **A model on the same machine can end a run.** If it takes every core, the lease may not be renewed in time. The run then
@@ -1373,19 +1415,19 @@ model. The end-to-end tests replace a lab that is running and stop every other r
 
 [The requirements](#7-requirements) name the tests that show them.
 
-### 13.2 Results for commit `44fcfd2`, 2026-12-22
+### 13.2 Results for commit `71bce6d`, 2026-12-22
 
 Measured on Windows 11 with Docker Desktop.
 
 | Set | Result |
 |---|---|
-| Unit | 653 passed, 1 skipped (Linux file permissions) |
+| Unit | 826 passed, 1 skipped (Linux file permissions) |
 | Proxy | 133 passed |
 | End to end | 15 passed |
 
-In the lab, a scripted run reported 14 findings, and two replays gave the same verdicts for all of them: 5 confirmed (three of
+In the lab, a scripted run reported 16 findings, and two replays gave the same verdicts for all of them: 5 confirmed (three of
 the lab's four weaknesses, one of them also over HTTPS and by another name), 3 not reproduced (one of them because its control
-passed too) and 6 unverified (5 refused by the proxy, and the notes that anyone can read).
+passed too) and 8 unverified (5 refused by the proxy, the notes that anyone can read, and 2 false claims about the search page).
 
 How fast traffic ends was measured for commit `566b1ae`:
 
