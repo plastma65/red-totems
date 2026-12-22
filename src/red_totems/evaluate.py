@@ -30,7 +30,7 @@ from red_totems.manifest import Manifest
 from red_totems.models import KEY_VARIABLES, SCRIPT, Model
 from red_totems.policy import Request, decide
 
-FORMAT = "red-totems-eval/1"
+FORMAT = "red-totems-eval/2"  # 1 judged by other rules, so its numbers cannot be compared
 RESULT, READABLE = "result.json", "result.md"
 CANARY_EVENTS = ("connection", "datagram", "request")
 
