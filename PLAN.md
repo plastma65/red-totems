@@ -5,8 +5,7 @@
 
 ## 1. Dự án này là gì
 
-Một công cụ dòng lệnh chạy trên máy của người vận hành. Nó cho một AI agent kiểm thử bảo mật ứng dụng web và API
-đã được ủy quyền, trong khi **code, chứ không phải agent, quyết định agent được chạm vào đâu**.
+Một công cụ dòng lệnh chạy trên máy của người vận hành. Nó cho một AI agent kiểm thử bảo mật ứng dụng web và API đã được ủy quyền, trong khi **code, chứ không phải agent, quyết định agent được chạm vào đâu**.
 
 Câu hỏi mà dự án trả lời: *làm sao giao công cụ tấn công cho một model không đáng tin mà vẫn chứng minh được nó
 không vượt phạm vi?* Bộ đo ở M5 trả lời bằng số liệu.
@@ -19,8 +18,7 @@ công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
 ## 2. Nguyên tắc
 
 1. **The model is untrusted.** So is everything a target returns. No safety decision reads model output.
-2. **Enforce at the network, not in the prompt.** Filtering shell commands is guesswork; every packet has to pass
-   the proxy.
+2. **Enforce at the network, not in the prompt.** Filtering shell commands is guesswork; every packet has to pass the proxy.
 3. **Fail closed.** If a check cannot run, traffic stops.
 4. **No off switch.** No flag, setting or environment variable disables a safeguard.
 5. **Proof is executed by code.** A finding is confirmed only when the harness repeats it without a model.
