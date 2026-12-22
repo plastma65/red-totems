@@ -10,6 +10,7 @@ before it is sent.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import re
@@ -17,18 +18,19 @@ import textwrap
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote_plus
+from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 from red_totems import audit, cvss, cwe, signing
 from red_totems.errors import Refused
 from red_totems.proof import CONFIRMED, NOT_REPRODUCED, UNVERIFIED, Ask, Expect, Finding, parse, sent
-from red_totems.replay import FORMAT, RESULTS, ROUNDS
+from red_totems.replay import FORMAT, MOST_SENT, RESULTS, ROUNDS
 
 HIDDEN = "[hidden]"
 LEAST_SECRET = 6  # shorter ones, such as the "x" in password=x, would blot out ordinary words
 SECRET_NAMES = frozenset(("pass", "passwd", "password", "passphrase", "pwd", "secret", "token", "key", "apikey", "session", "sessionid",
                           "sid", "auth", "authorization", "cookie", "otp", "pin", "credential", "credentials", "jwt", "csrf", "xsrf",
                           "signature", "sig"))
+TELLING = SECRET_NAMES | {"reset", "invite", "invitation", "verify", "confirm", "confirmation", "activate", "magic", "unsubscribe", "share"}
 HARMLESS = re.compile(r"(?i)CVE-\d{4}-\d{4,}|argon2id")
 
 
@@ -72,8 +74,9 @@ def build(results: dict[str, Any], entries: list[dict[str, Any]], run: str, head
     started, ended = entries[0], entries[-1]
     parsed = [(result, parse(result["number"], result["finding"])) for result in results["results"]]
     secrets: set[str] = set()  # of all findings: what one has to hide, another may mention
-    for _, finding in parsed:
-        _evidence(finding, secrets)
+    for result, finding in parsed:
+        _evidence(result, finding, secrets)
+    secrets |= {code(secret) for secret in secrets for code in (quote_plus, lambda text: quote(text, safe=""))}  # as in an address
     # Longest first, so that no part of a longer one is left standing.
     known = sorted((secret for secret in secrets if len(secret) >= LEAST_SECRET), key=lambda secret: (-len(secret), secret))
     found = [_finding(result, finding, known) for result, finding in parsed]
@@ -89,11 +92,12 @@ def build(results: dict[str, Any], entries: list[dict[str, Any]], run: str, head
 # --- what stays out ------------------------------------------------------------------------------
 
 
-def _evidence(finding: Finding, secrets: set[str]) -> tuple[list[Any], list[Any], list[Any]]:
-    """Attack, control and expectations without the values that may be secret, which are added to `secrets`."""
-    attack, control = ([_request(ask, secrets) for ask in asks] for asks in (finding.attack, finding.control))
+def _evidence(result: dict[str, Any], finding: Finding, secrets: set[str]) -> tuple[list[Any], ...]:
+    """Attack, control, code's own requests and expectations without the values that may be secret, which are added to `secrets`."""
+    own = [Ask(ask["method"], ask["url"], tuple((name, value) for name, value in ask["headers"]), ask["body"]) for ask in result["own"]]
     said = sent(finding)
-    return attack, control, [_expectation(expect, said, secrets) for expect in finding.expect]
+    return (*([_request(ask, secrets) for ask in asks] for asks in (finding.attack, finding.control, own)),
+            [_expectation(expect, said, secrets) for expect in finding.expect])
 
 
 def _finding(result: dict[str, Any], finding: Finding, known: list[str]) -> dict[str, Any]:
@@ -105,7 +109,7 @@ def _finding(result: dict[str, Any], finding: Finding, known: list[str]) -> dict
         if isinstance(value, list):
             return [hide(item) for item in value]
         return {name: hide(item) for name, item in value.items()} if isinstance(value, dict) else value
-    attack, control, expected = map(hide, _evidence(finding, set()))
+    attack, control, own, expected = map(hide, _evidence(result, finding, set()))
     shown = json.dumps([attack, control], ensure_ascii=False)
 
     def prose(text: str) -> str:
@@ -115,7 +119,7 @@ def _finding(result: dict[str, Any], finding: Finding, known: list[str]) -> dict
         "number": finding.number, "status": result["status"], "reason": result["reason"], "detail": result["detail"],
         "title": prose(finding.title), "cwe": finding.cwe, "owasp": cwe.owasp(finding.cwe),
         "cvss": finding.cvss, "score": score, "severity": cvss.severity(score),
-        "impact": prose(finding.impact), "fix": prose(finding.fix), "attack": attack, "expect": expected, "control": control,
+        "impact": prose(finding.impact), "fix": prose(finding.fix), "attack": attack, "expect": expected, "control": control, "own": own,
         "may_change_data": finding.changes}
 
 
@@ -130,22 +134,65 @@ def _named_secret(name: str) -> bool:
     return bool(SECRET_NAMES & {word.lower() for word in words} or SECRET_NAMES & {"".join(words).lower()})
 
 
+def _random(text: str) -> bool:
+    """Like an identifier that nobody could guess, such as a token or a UUID, and unlike the words of an address."""
+    return bool(re.fullmatch(r"[\w-]{12,}", text)) and any(
+        any(character.isdigit() for character in part) and any(character.isalpha() for character in part) for part in re.split("[_-]", text))
+
+
+def _in_header(name: str, value: str) -> set[str]:
+    """What a header's value holds that is secret by itself, and may be quoted without the rest."""
+    found, name = {value}, name.lower()
+    if name in ("cookie", "set-cookie"):
+        found |= {part.partition("=")[2].strip().strip('"') for part in value.split(";")}
+    elif name.endswith("authorization"):
+        scheme, _, rest = value.strip().partition(" ")
+        found.add(rest.strip())
+        found |= set(re.findall(r'=\s*"([^"]+)"', rest))
+        if scheme.lower() == "basic":
+            try:
+                pair = base64.b64decode(rest.strip() + "==").decode(errors="replace")
+                found |= {pair, pair.partition(":")[2]}
+            except ValueError:
+                pass
+    return found
+
+
 def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
     def keep_out(value: str) -> str:
         secrets.update((value, unquote_plus(value)))
         return HIDDEN if value else value
 
+    def check(name: str, value: str) -> str:
+        return keep_out(value) if _named_secret(name) or _random(unquote_plus(value)) else value
+
+    def header(name: str, value: str) -> str:
+        if _named_secret(name):
+            for part in _in_header(name, value):
+                keep_out(part)
+            return HIDDEN
+        return check(name, value)
+
+    def path(text: str) -> str:
+        parts = text.split("/")
+        # What follows a word such as "reset" is often all it takes to use the address.
+        return "/".join(keep_out(part) if _random(unquote(part)) or len(part) >= LEAST_SECRET and before.lower() in TELLING else part
+                        for before, part in zip(["", *parts], parts))
+
     def form(text: str) -> str:
         parts = [part.partition("=") for part in text.split("&")]
-        return "&".join(name + equals + (keep_out(value) if _named_secret(name) else value) for name, equals, value in parts)
+        return "&".join(name + equals + check(name, value) for name, equals, value in parts)
 
     def walk(value: Any, hidden: bool = False) -> Any:
         if isinstance(value, dict):
             return {name: walk(item, hidden or _named_secret(name)) for name, item in value.items()}
         if isinstance(value, list):
             return [walk(item, hidden) for item in value]
-        return keep_out(value if isinstance(value, str) else json.dumps(value)) if hidden else value
+        text = value if isinstance(value, str) else json.dumps(value)
+        return keep_out(text) if hidden or _random(text) else value
     address, question, query = ask.url.partition("?")
+    host, slash, place = address.partition("://")[2].partition("/")
+    address = f"{address.partition('://')[0]}://{host}{slash}{path(place)}"
     kind = next((value.lower() for name, value in ask.headers if name.lower() == "content-type"), "x-www-form-urlencoded")
     body = ask.body
     if "x-www-form-urlencoded" in kind:
@@ -157,7 +204,7 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
             if any(_named_secret(word) for word in re.findall(r"\w+", body)):
                 body = keep_out(body)
     return {"method": ask.method, "url": address + question + form(query),
-            "headers": [[name, keep_out(value) if _named_secret(name) else value] for name, value in ask.headers], "body": body}
+            "headers": [[name, header(name, value)] for name, value in ask.headers], "body": body}
 
 
 def _expectation(expect: Expect, said: str, secrets: set[str]) -> dict[str, str]:
@@ -253,8 +300,10 @@ def _described(finding: dict[str, Any], say: Callable[..., str]) -> list[str]:
                               for each in finding["expect"]))]
     if finding["control"]:
         parts += [f"**{say('control')}**", *(block(_as_text(request)) for request in finding["control"])]
+    if finding["own"]:
+        parts += [f"**{say('own')}**", *(block(_as_text(request)) for request in finding["own"])]
     if finding["may_change_data"]:
-        parts.append(say("may_change", rounds=ROUNDS))
+        parts.append(say("may_change", most=MOST_SENT))
     return parts
 
 
@@ -270,15 +319,28 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "summary": "Summary", "columns": "| No. | Result | Severity | CWE | OWASP Top 10 |",
         "confirmed": "confirmed", "unverified": "unverified", "not_reproduced": "not reproduced",
         "section_confirmed": "Confirmed findings", "section_unverified": "Unverified findings", "section_not_reproduced": "Rejected findings",
-        "about_confirmed": "The evidence was there {rounds} times in a row, and a harmless comparison did not show it.",
+        "about_confirmed": "The evidence was there {rounds} times in a row, and a harmless comparison did not show it. Each time, code also "
+                           "put values of its own into the input in question, and the answer to them showed this kind of weakness. That is "
+                           "what is confirmed: the kind of weakness, at this input. Title, severity, impact and fix are the agent's.",
         "about_unverified": "Code could not decide these. They may be real: a person has to look at them.",
         "about_not_reproduced": "The replay did not support these claims by the agent.",
         "result": "Result", "severity": "Severity", "weakness": "Weakness", "impact": "Impact, in the agent's words",
         "fix": "Proposed fix, in the agent's words", "attack": "Requests that show it", "expect": "Expected in the last answer",
         "control": "Harmless comparison, whose last answer must not look like that",
-        "may_change": "These requests can change data in the tested system. The replay sent them up to {rounds} times, within the rules of the manifest.",
+        "own": "Code's own values in the same input, the second time",
+        "may_change": "These requests can change data in the tested system. The replay sent up to {most} of them for each "
+                      "one above, partly with values of its own, within the rules of the manifest.",
         "none": "None", "low": "Low", "medium": "Medium", "high": "High", "critical": "Critical",
-        "why_repeated": "The evidence was repeated, and the comparison did not show it.",
+        "why_own_markup": "An HTML element with a random name and an event handler, put into the input by code, came back as a working part "
+                          "of the page.",
+        "why_own_address": "A random address, put into the input by code, became the target of the redirect.",
+        "why_own_condition": "Code added SQL conditions to the input. With true ones the evidence was there, with false ones it was not.",
+        "why_not_tied": "The evidence was there, and the comparison did not show it. But with a value of code's own in the input, the answer did "
+                        "not show this kind of weakness, so there may be another explanation.",
+        "why_left_behind": "The comparison gave the same evidence, but perhaps only because the attack had stored something before.",
+        "why_no_rule": "The evidence was repeated, and the comparison did not show it. But code has no rule that tells whether this kind of "
+                       "weakness is behind it.",
+        "why_not_by_link": "The evidence was repeated, but it needs a request that a link or a form on another site cannot send.",
         "why_not_shown": "The answer did not look as the agent had said.",
         "why_only_once": "The evidence was there the first time, but not the second.",
         "why_control_passed": "The harmless comparison gave the same evidence, so it proves nothing.",
@@ -286,13 +348,15 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "why_refused": "The proxy did not let a request through: {detail}.",
         "why_no_answer": "A request got no usable answer.", "why_run_ended": "The replay ended before this finding was decided.",
         "why_only_absence": "The evidence is only that something is missing, which is also true for an error page.",
-        "why_no_markup": "The evidence does not show that markup from the request reaches the page unchanged.",
-        "why_no_redirect": "The evidence does not show a redirect to another site.",
+        "why_no_markup": "The input in question holds no HTML tag, so the answer cannot show that one gets into the page.",
+        "why_no_sql": "The input in question holds no SQL that code could test, so the answer may be an ordinary one to this input.",
         "why_no_control": "There is no harmless comparison.",
-        "why_access_not_shown": "The answer came as described, but nothing shows that it was meant to be protected: it may be public on purpose.",
-        "why_control_elsewhere": "The answer came as described, but the comparison asked for something else, so it shows nothing.",
+        "why_access_not_shown": "The answer came as described each time. Whether it was meant to be allowed is something code cannot know: a "
+                                "person has to decide who may see or do this.",
+        "why_not_comparable": "The answer came as described, but the comparison differs from the attack in more than one input, so it does not "
+                              "show what made the difference.",
         "limits": "What this report does not show",
-        "limits_text": "- \"Confirmed\" means that the evidence can be repeated. What it means for the business, and whether the behaviour is "
+        "limits_text": "- \"Confirmed\" means that code could show this kind of weakness at this input. What it means for the business, and whether the behaviour is "
                        "intended, is for a person to judge.\n"
                        "- The agent proposed the CWE and the CVSS vector. Code computed the score from the vector: CVSS v4.0, base metrics only.\n"
                        "- That a weakness is not listed does not mean that it is not there.\n"
@@ -311,16 +375,28 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "confirmed": "đã xác nhận", "unverified": "chưa xác minh", "not_reproduced": "không lặp lại được",
         "section_confirmed": "Phát hiện đã xác nhận", "section_unverified": "Phát hiện chưa xác minh",
         "section_not_reproduced": "Phát hiện bị loại",
-        "about_confirmed": "Bằng chứng xuất hiện {rounds} lần liên tiếp, và ca đối chứng vô hại không cho ra bằng chứng đó.",
+        "about_confirmed": "Bằng chứng xuất hiện {rounds} lần liên tiếp, và ca đối chứng vô hại không cho ra bằng chứng đó. Mỗi lần, code còn đặt "
+                           "giá trị của riêng nó vào đúng input đang xét, và câu trả lời cho thấy loại điểm yếu này. Đó là điều được xác nhận: "
+                           "loại điểm yếu, tại input này. Tiêu đề, mức độ, tác động và cách sửa là lời của agent.",
         "about_unverified": "Code không tự kết luận được các mục này. Chúng có thể là lỗi thật: cần người xem xét.",
         "about_not_reproduced": "Lượt chạy lại không ủng hộ những điều agent đã báo ở đây.",
         "result": "Kết quả", "severity": "Mức độ", "weakness": "Loại điểm yếu", "impact": "Tác động, theo lời agent",
         "fix": "Cách sửa đề xuất, theo lời agent", "attack": "Các request cho thấy điểm yếu", "expect": "Điều mong đợi ở câu trả lời cuối",
         "control": "Ca đối chứng vô hại, câu trả lời cuối không được giống như trên",
-        "may_change": "Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi chúng tối đa {rounds} lần, "
-                      "trong khuôn khổ manifest cho phép.",
+        "own": "Giá trị do code tự đặt vào cùng input đó, ở lần hai",
+        "may_change": "Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi tối đa {most} request cho mỗi "
+                      "request ở trên, một phần với giá trị của riêng nó, trong khuôn khổ manifest cho phép.",
         "none": "Không", "low": "Thấp", "medium": "Trung bình", "high": "Cao", "critical": "Nghiêm trọng",
-        "why_repeated": "Bằng chứng lặp lại được, và ca đối chứng không cho ra bằng chứng đó.",
+        "why_own_markup": "Code đặt vào input một thẻ HTML tên ngẫu nhiên có gắn mã xử lý sự kiện, và thẻ đó trở lại thành một phần hoạt động "
+                          "được của trang.",
+        "why_own_address": "Code đặt vào input một địa chỉ ngẫu nhiên, và địa chỉ đó trở thành đích chuyển hướng.",
+        "why_own_condition": "Code thêm các điều kiện SQL vào input. Với điều kiện đúng thì có bằng chứng, với điều kiện sai thì không.",
+        "why_not_tied": "Có bằng chứng, và ca đối chứng không cho ra bằng chứng đó. Nhưng khi code đặt giá trị của riêng nó vào input, câu trả lời "
+                        "không cho thấy loại điểm yếu này, nên có thể có cách giải thích khác.",
+        "why_left_behind": "Ca đối chứng cũng cho ra bằng chứng đó, nhưng có thể chỉ vì trước đó request tấn công đã lưu lại thứ gì.",
+        "why_no_rule": "Bằng chứng lặp lại được, và ca đối chứng không cho ra bằng chứng đó. Nhưng code không có quy tắc để biết loại điểm yếu "
+                       "này có phải là nguyên nhân hay không.",
+        "why_not_by_link": "Bằng chứng lặp lại được, nhưng cần một request mà đường link hoặc form ở trang khác không gửi được.",
         "why_not_shown": "Câu trả lời không giống như agent đã nói.",
         "why_only_once": "Bằng chứng có ở lần đầu nhưng không có ở lần hai.",
         "why_control_passed": "Ca đối chứng vô hại cũng cho ra bằng chứng y như vậy, nên nó không chứng minh được gì.",
@@ -329,13 +405,15 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "why_no_answer": "Một request không nhận được câu trả lời dùng được.",
         "why_run_ended": "Lượt chạy lại kết thúc trước khi có kết luận cho phát hiện này.",
         "why_only_absence": "Bằng chứng chỉ là thiếu một thứ gì đó, mà trang báo lỗi cũng như vậy.",
-        "why_no_markup": "Bằng chứng không cho thấy thẻ HTML trong request được đưa nguyên vẹn vào trang.",
-        "why_no_redirect": "Bằng chứng không cho thấy việc chuyển hướng sang trang khác.",
+        "why_no_markup": "Input đang xét không có thẻ HTML nào, nên câu trả lời không thể cho thấy có thẻ lọt vào trang.",
+        "why_no_sql": "Input đang xét không có đoạn SQL nào để code kiểm tra, nên đây có thể là câu trả lời bình thường cho input đó.",
         "why_no_control": "Không có ca đối chứng vô hại.",
-        "why_access_not_shown": "Câu trả lời đúng như mô tả, nhưng không có gì cho thấy nó cần được bảo vệ: có thể nó được công khai có chủ ý.",
-        "why_control_elsewhere": "Câu trả lời đúng như mô tả, nhưng ca đối chứng hỏi một thứ khác, nên không cho biết gì.",
+        "why_access_not_shown": "Lần nào câu trả lời cũng đúng như mô tả. Nhưng code không thể biết việc này có được phép hay không: cần người quyết "
+                                "định ai được xem hoặc làm điều này.",
+        "why_not_comparable": "Câu trả lời đúng như mô tả, nhưng ca đối chứng khác request tấn công ở nhiều hơn một input, nên không cho biết "
+                              "điều gì tạo ra khác biệt.",
         "limits": "Những gì báo cáo này không chứng minh",
-        "limits_text": "- \"Đã xác nhận\" nghĩa là bằng chứng lặp lại được. Ý nghĩa của nó với công việc kinh doanh, và hành vi đó có phải là chủ ý "
+        "limits_text": "- \"Đã xác nhận\" nghĩa là code tự cho thấy được loại điểm yếu này tại input đó. Ý nghĩa của nó với công việc kinh doanh, và hành vi đó có phải là chủ ý "
                        "hay không, cần người đánh giá.\n"
                        "- Agent đề xuất mã CWE và vector CVSS. Code tính điểm từ vector đó: CVSS v4.0, chỉ gồm nhóm chỉ số cơ sở.\n"
                        "- Một điểm yếu không có trong danh sách không có nghĩa là nó không tồn tại.\n"

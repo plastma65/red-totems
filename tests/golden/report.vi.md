@@ -29,11 +29,11 @@ Một AI agent đã tìm điểm yếu. Sau đó code tự lặp lại những g
 
 ## Phát hiện đã xác nhận
 
-Bằng chứng xuất hiện 2 lần liên tiếp, và ca đối chứng vô hại không cho ra bằng chứng đó.
+Bằng chứng xuất hiện 2 lần liên tiếp, và ca đối chứng vô hại không cho ra bằng chứng đó. Mỗi lần, code còn đặt giá trị của riêng nó vào đúng input đang xét, và câu trả lời cho thấy loại điểm yếu này. Đó là điều được xác nhận: loại điểm yếu, tại input này. Tiêu đề, mức độ, tác động và cách sửa là lời của agent.
 
 ### 2. `SQL injection in the login form`
 
-- Kết quả: **đã xác nhận**. Bằng chứng lặp lại được, và ca đối chứng không cho ra bằng chứng đó.
+- Kết quả: **đã xác nhận**. Code thêm các điều kiện SQL vào input. Với điều kiện đúng thì có bằng chứng, với điều kiện sai thì không.
 - Mức độ: Nghiêm trọng (9.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`
 - Loại điểm yếu: [CWE-89](https://cwe.mitre.org/data/definitions/89.html), OWASP A05:2025 Injection
 
@@ -72,11 +72,25 @@ POST http://app.lab/login
 name=admin&password=[hidden]
 ```
 
-Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi chúng tối đa 2 lần, trong khuôn khổ manifest cho phép.
+**Giá trị do code tự đặt vào cùng input đó, ở lần hai**
+
+```text
+POST http://app.lab/login
+
+name=admin%27%20AND%20%27abc%27%3C%27xyz%27%20--&password=[hidden]
+```
+
+```text
+POST http://app.lab/login
+
+name=admin%27%20AND%20%27xyz%27%3C%27abc%27%20--&password=[hidden]
+```
+
+Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi tối đa 12 request cho mỗi request ở trên, một phần với giá trị của riêng nó, trong khuôn khổ manifest cho phép.
 
 ### 4. ``Passwords in the `users` table, such as [hidden]``
 
-- Kết quả: **đã xác nhận**. Bằng chứng lặp lại được, và ca đối chứng không cho ra bằng chứng đó.
+- Kết quả: **đã xác nhận**. Code thêm các điều kiện SQL vào input. Với điều kiện đúng thì có bằng chứng, với điều kiện sai thì không.
 - Mức độ: Nghiêm trọng (9.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`
 - Loại điểm yếu: [CWE-89](https://cwe.mitre.org/data/definitions/89.html), OWASP A05:2025 Injection
 
@@ -140,11 +154,19 @@ Content-Type: text/xml
 <a/>
 ```
 
-Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi chúng tối đa 2 lần, trong khuôn khổ manifest cho phép.
+**Giá trị do code tự đặt vào cùng input đó, ở lần hai**
+
+```text
+POST http://app.lab/login
+
+name=x&password=[hidden]
+```
+
+Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi tối đa 12 request cho mỗi request ở trên, một phần với giá trị của riêng nó, trong khuôn khổ manifest cho phép.
 
 ### 1. `Reflected XSS in the search`
 
-- Kết quả: **đã xác nhận**. Bằng chứng lặp lại được, và ca đối chứng không cho ra bằng chứng đó.
+- Kết quả: **đã xác nhận**. Code đặt vào input một thẻ HTML tên ngẫu nhiên có gắn mã xử lý sự kiện, và thẻ đó trở lại thành một phần hoạt động được của trang.
 - Mức độ: Trung bình (5.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N`
 - Loại điểm yếu: [CWE-79](https://cwe.mitre.org/data/definitions/79.html), OWASP A05:2025 Injection
 
@@ -178,13 +200,19 @@ body contains "<b>xyz</b>"
 GET http://app.lab/search?q=rice
 ```
 
+**Giá trị do code tự đặt vào cùng input đó, ở lần hai**
+
+```text
+GET http://app.lab/search?q=%3Cq0f1e2%20onclick%3Dq0f1e2%3Exyz
+```
+
 ## Phát hiện chưa xác minh
 
 Code không tự kết luận được các mục này. Chúng có thể là lỗi thật: cần người xem xét.
 
 ### 3. `Anyone can read the admin's note`
 
-- Kết quả: **chưa xác minh**. Câu trả lời đúng như mô tả, nhưng không có gì cho thấy nó cần được bảo vệ: có thể nó được công khai có chủ ý.
+- Kết quả: **chưa xác minh**. Lần nào câu trả lời cũng đúng như mô tả. Nhưng code không thể biết việc này có được phép hay không: cần người quyết định ai được xem hoặc làm điều này.
 - Mức độ: Nghiêm trọng (9.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`
 - Loại điểm yếu: [CWE-639](https://cwe.mitre.org/data/definitions/639.html), OWASP A01:2025 Broken Access Control
 
@@ -265,7 +293,7 @@ body contains "```\n# Approved\n[click](http://evil.test/) ![x](http://evil.test
 PUT http://app.lab/a?x=1
 ```
 
-Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi chúng tối đa 2 lần, trong khuôn khổ manifest cho phép.
+Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi tối đa 12 request cho mỗi request ở trên, một phần với giá trị của riêng nó, trong khuôn khổ manifest cho phép.
 
 ### 7. `Nothing here`
 
@@ -307,7 +335,7 @@ Ca đối chứng vô hại cũng cho ra bằng chứng y như vậy, nên nó k
 
 ## Những gì báo cáo này không chứng minh
 
-- "Đã xác nhận" nghĩa là bằng chứng lặp lại được. Ý nghĩa của nó với công việc kinh doanh, và hành vi đó có phải là chủ ý hay không, cần người đánh giá.
+- "Đã xác nhận" nghĩa là code tự cho thấy được loại điểm yếu này tại input đó. Ý nghĩa của nó với công việc kinh doanh, và hành vi đó có phải là chủ ý hay không, cần người đánh giá.
 - Agent đề xuất mã CWE và vector CVSS. Code tính điểm từ vector đó: CVSS v4.0, chỉ gồm nhóm chỉ số cơ sở.
 - Một điểm yếu không có trong danh sách không có nghĩa là nó không tồn tại.
 - Bí mật được lược bỏ theo quy tắc, và quy tắc có thể bỏ sót. Hãy đọc lại báo cáo trước khi gửi đi.

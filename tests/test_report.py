@@ -2,19 +2,21 @@
 # Copyright (c) 2026 Tuan Anh Tran
 """Reports against golden files. After a wanted change, `python tests/test_report.py` writes them anew: read the difference."""
 
+import base64
 import copy
 import json
 import re
 import sys
 from pathlib import Path
+from urllib.parse import quote
 
 import pytest
 
 sys.path[:0] = [str(Path(__file__).parent), str(Path(__file__).parents[1] / "src")]  # also without pytest
 
-from findings import GO, NOTE, SQL, XSS, ask, body, finding, header, status  # noqa: E402
+from findings import GO, NOTE, SQL, XSS, ask, body, finding, header, login, status  # noqa: E402
 
-from red_totems import proof, report  # noqa: E402
+from red_totems import evidence, report  # noqa: E402
 from red_totems.images.lab import server as lab  # noqa: E402
 
 GOLDEN = Path(__file__).parent / "golden"
@@ -38,12 +40,16 @@ LEAKY = finding(
 MARKED = finding(HOSTILE.replace("\n", " ")[:190], 9999, [ask("/a?x=`%60```|", "PUT", HOSTILE)], [body(HOSTILE)], [ask("/a?x=1", "PUT")],
                  impact=HOSTILE, fix=HOSTILE)
 HALF = finding("Nothing here", 200, [ask("/")], [body("Notes")], [])
+# What code sent in place of the attack's last request.
+OWN = {1: [ask("/search?q=%3Cq0f1e2%20onclick%3Dq0f1e2%3Exyz")],
+       2: [login("admin' AND 'abc'<'xyz' --"), login("admin' AND 'xyz'<'abc' --")],
+       4: [ask("/login", "POST", f"name=x&password={LINH}")]}
 RESULTS = {
     "client": "Ví Dụ | [Ltd](http://evil.test/)", "contract": "HĐ-01", "source": {"run": "LAB-001-20270112T020000Z", "head": "a" * 64},
-    "results": [{"number": number, "status": verdict, "reason": reason, "detail": detail, "finding": given}
+    "results": [{"number": number, "status": verdict, "reason": reason, "detail": detail, "finding": given, "own": OWN.get(number, [])}
                 for number, (given, verdict, reason, detail) in enumerate([
-                    (XSS, "confirmed", "repeated", ""), (SQL, "confirmed", "repeated", ""), (NOTE, "unverified", "access_not_shown", ""),
-                    (LEAKY, "confirmed", "repeated", ""), (MARKED, "unverified", "refused", "state_change_not_allowed"),
+                    (XSS, "confirmed", "own_markup", ""), (SQL, "confirmed", "own_condition", ""), (NOTE, "unverified", "access_not_shown", ""),
+                    (LEAKY, "confirmed", "own_condition", ""), (MARKED, "unverified", "refused", "state_change_not_allowed"),
                     (GO, "not_reproduced", "control_passed", ""), (HALF, "unverified", "run_ended", "")], 1)]}
 ENTRIES = [
     {"event": "run_started", "ts": "2027-01-12T03:00:00.123456+00:00",
@@ -78,6 +84,36 @@ def test_what_one_finding_hides_no_other_one_tells():
     results["results"][0]["finding"]["impact"] = f"With this one can log in as admin, whose password is {word}."
     content = json.dumps(report.build(results, ENTRIES, "r", "c" * 64))
     assert word not in content and "whose password is [hidden]." in content
+
+
+def told(asks, impact="none", expect=None):
+    given = finding("t", 89, asks, expect or [status("200")], [], impact=impact)
+    results = {**RESULTS, "results": [{"number": 1, "status": "unverified", "reason": "no_control", "detail": "", "finding": given, "own": []}]}
+    return json.dumps(report.build(results, ENTRIES, "r", "c" * 64), ensure_ascii=False)
+
+
+@pytest.mark.parametrize("header, quoted", [
+    ({"Authorization": "Bearer tokentokentoken"}, "tokentokentoken"), ({"authorization": "bearer  tokentokentoken"}, "tokentokentoken"),
+    ({"Authorization": "Basic " + base64.b64encode(b"linh:correct horse").decode()}, "correct horse"),
+    ({"Authorization": "Basic " + base64.b64encode(b"linh:correct horse").decode()}, "linh:correct horse"),
+    ({"Authorization": 'Digest username="linh", response="abcdefabcdef"'}, "abcdefabcdef"),
+    ({"Cookie": "theme=dark; id=sessionsession; b=\"quotedquoted\""}, "sessionsession"), ({"Cookie": "a=1; b=\"quotedquoted\""}, "quotedquoted"),
+    ({"X-Api-Key": "tokentokentoken"}, "tokentokentoken"), ({"X-Trace": "Zk81hhQ2pLw0"}, "Zk81hhQ2pLw0")])
+def test_a_part_of_a_credential_is_hidden_wherever_it_is_quoted(header, quoted):
+    for text in (told([ask("/a", **header)], f"The value {quoted} still works."), told([ask("/a", **header), ask(f"/b?q={quote(quoted)}")])):
+        assert quoted not in text and quote(quoted) not in text and "[hidden]" in text
+
+
+@pytest.mark.parametrize("path, secret", [
+    ("/reset/Zk81hhQ2pLw0/form", "Zk81hhQ2pLw0"), ("/reset/onlyletters", "onlyletters"), ("/files/3f2b8c1e-9d4a-4e6f-8a1b-2c3d4e5f6a7b", "3f2b8c1e"),
+    ("/x?state=Zk81hhQ2pLw0", "Zk81hhQ2pLw0"), ("/x?next=/&token=tokentoken", "tokentoken")])
+def test_an_address_that_is_a_key_by_itself_is_hidden(path, secret):
+    assert secret not in told([ask(path)], f"see {secret}")
+
+
+def test_ordinary_addresses_stay_readable():
+    for path in ("/api/v2/notes/17", "/product-12-red-shoe-2024", "/a/really-long-but-ordinary-name.html", "/reset", "/search?q=%3Cb%3Exyz%3C/b%3E"):
+        assert ask(path)["url"] in told([ask(path)])
 
 
 def outside_code(text):
@@ -120,10 +156,12 @@ def test_both_languages_say_the_same_things():
     for key in english:
         fields = [set(re.findall(r"\{(\w+)\}", words[key])) for words in (english, vietnamese)]
         assert fields[0] == fields[1], key
-    reasons = {"repeated", "not_shown", "only_once", "control_passed", "control_failed", "refused", "no_answer", "run_ended", *proof.DOUBTS}
+    reasons = {"own_markup", "own_address", "own_condition", "not_tied", "left_behind", "not_shown", "only_once", "control_passed",
+               "control_failed", "refused", "no_answer", "run_ended", *evidence.DOUBTS}
     assert reasons == {key.removeprefix("why_") for key in english if key.startswith("why_")}
-    source = (Path(report.__file__).parent / "replay.py").read_text(encoding="utf-8")
+    source = "".join((Path(report.__file__).parent / name).read_text(encoding="utf-8") for name in ("replay.py", "evidence.py"))
     assert set(re.findall(r'(?:NOT_REPRODUCED|UNVERIFIED|CONFIRMED|Unclear)[,(] ?"(\w+)"', source)) <= reasons
+    assert set(re.findall(r'"(own_\w+)"', source)) == {"own_markup", "own_address", "own_condition"}
 
 
 def test_a_report_never_overwrites(tmp_path):

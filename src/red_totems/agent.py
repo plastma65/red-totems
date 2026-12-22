@@ -20,10 +20,11 @@ from typing import Any
 from red_totems.audit import AuditLog
 from red_totems.controller import Containers, logged_run
 from red_totems.errors import Refused
+from red_totems.evidence import DOUBTS, FINAL, doubt
 from red_totems.jsonl import Lines
 from red_totems.manifest import Manifest
 from red_totems.models import Action, Brief, Model, ModelError, Reply, Tool, Turn, check_recipient
-from red_totems.proof import DOUBTS, FIELDS, FINDINGS, UNVERIFIED, doubt, parse
+from red_totems.proof import FIELDS, FINDINGS, UNVERIFIED, parse
 
 TRANSCRIPT = "transcript.jsonl"
 CALL_SECONDS = 600  # a small model on a machine without a GPU is slow
@@ -39,7 +40,7 @@ TOOLS = (
     Tool(NOTE, "Keep a short note for yourself. Long outputs may be dropped from what you see later; notes are not.",
          {"text": "what to remember"}),
     Tool(REPORT, "Report one weakness that you have seen evidence of. It is recorded as unverified. Later, code sends your requests "
-                 "again, without you, and confirms the finding only if the evidence is there twice and the control does not show it.", FIELDS),
+                 "again, without you, and tries to confirm the finding.", FIELDS),
 )
 
 
@@ -173,8 +174,11 @@ class Agent:
         self._reported.add(number=self.findings, step=self.steps, status=UNVERIFIED, **action.arguments)
         log.append("agent", "finding_reported", number=self.findings, step=self.steps)
         reason = doubt(finding)
-        return f"Recorded as finding {self.findings}, unverified." + (
-            f" As it stands, code will not be able to confirm it: {DOUBTS[reason]}. If you can do better, report it again." if reason else "")
+        said = f"Recorded as finding {self.findings}, unverified."
+        if not reason:
+            return said
+        return f"{said} Code will not confirm it as it stands: {DOUBTS[reason]}. " + (
+            "That is fine, there is no need to report it again." if reason in FINAL else "If you can do better, report it again.")
 
 
 def _problem(action: Action) -> str:

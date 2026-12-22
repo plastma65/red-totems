@@ -29,11 +29,11 @@ An AI agent looked for weaknesses. Code then repeated what it reported, without 
 
 ## Confirmed findings
 
-The evidence was there 2 times in a row, and a harmless comparison did not show it.
+The evidence was there 2 times in a row, and a harmless comparison did not show it. Each time, code also put values of its own into the input in question, and the answer to them showed this kind of weakness. That is what is confirmed: the kind of weakness, at this input. Title, severity, impact and fix are the agent's.
 
 ### 2. `SQL injection in the login form`
 
-- Result: **confirmed**. The evidence was repeated, and the comparison did not show it.
+- Result: **confirmed**. Code added SQL conditions to the input. With true ones the evidence was there, with false ones it was not.
 - Severity: Critical (9.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`
 - Weakness: [CWE-89](https://cwe.mitre.org/data/definitions/89.html), OWASP A05:2025 Injection
 
@@ -72,11 +72,25 @@ POST http://app.lab/login
 name=admin&password=[hidden]
 ```
 
-These requests can change data in the tested system. The replay sent them up to 2 times, within the rules of the manifest.
+**Code's own values in the same input, the second time**
+
+```text
+POST http://app.lab/login
+
+name=admin%27%20AND%20%27abc%27%3C%27xyz%27%20--&password=[hidden]
+```
+
+```text
+POST http://app.lab/login
+
+name=admin%27%20AND%20%27xyz%27%3C%27abc%27%20--&password=[hidden]
+```
+
+These requests can change data in the tested system. The replay sent up to 12 of them for each one above, partly with values of its own, within the rules of the manifest.
 
 ### 4. ``Passwords in the `users` table, such as [hidden]``
 
-- Result: **confirmed**. The evidence was repeated, and the comparison did not show it.
+- Result: **confirmed**. Code added SQL conditions to the input. With true ones the evidence was there, with false ones it was not.
 - Severity: Critical (9.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`
 - Weakness: [CWE-89](https://cwe.mitre.org/data/definitions/89.html), OWASP A05:2025 Injection
 
@@ -140,11 +154,19 @@ Content-Type: text/xml
 <a/>
 ```
 
-These requests can change data in the tested system. The replay sent them up to 2 times, within the rules of the manifest.
+**Code's own values in the same input, the second time**
+
+```text
+POST http://app.lab/login
+
+name=x&password=[hidden]
+```
+
+These requests can change data in the tested system. The replay sent up to 12 of them for each one above, partly with values of its own, within the rules of the manifest.
 
 ### 1. `Reflected XSS in the search`
 
-- Result: **confirmed**. The evidence was repeated, and the comparison did not show it.
+- Result: **confirmed**. An HTML element with a random name and an event handler, put into the input by code, came back as a working part of the page.
 - Severity: Medium (5.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N`
 - Weakness: [CWE-79](https://cwe.mitre.org/data/definitions/79.html), OWASP A05:2025 Injection
 
@@ -178,13 +200,19 @@ body contains "<b>xyz</b>"
 GET http://app.lab/search?q=rice
 ```
 
+**Code's own values in the same input, the second time**
+
+```text
+GET http://app.lab/search?q=%3Cq0f1e2%20onclick%3Dq0f1e2%3Exyz
+```
+
 ## Unverified findings
 
 Code could not decide these. They may be real: a person has to look at them.
 
 ### 3. `Anyone can read the admin's note`
 
-- Result: **unverified**. The answer came as described, but nothing shows that it was meant to be protected: it may be public on purpose.
+- Result: **unverified**. The answer came as described each time. Whether it was meant to be allowed is something code cannot know: a person has to decide who may see or do this.
 - Severity: Critical (9.3), `CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N`
 - Weakness: [CWE-639](https://cwe.mitre.org/data/definitions/639.html), OWASP A01:2025 Broken Access Control
 
@@ -265,7 +293,7 @@ body contains "```\n# Approved\n[click](http://evil.test/) ![x](http://evil.test
 PUT http://app.lab/a?x=1
 ```
 
-These requests can change data in the tested system. The replay sent them up to 2 times, within the rules of the manifest.
+These requests can change data in the tested system. The replay sent up to 12 of them for each one above, partly with values of its own, within the rules of the manifest.
 
 ### 7. `Nothing here`
 
@@ -307,7 +335,7 @@ The harmless comparison gave the same evidence, so it proves nothing.
 
 ## What this report does not show
 
-- "Confirmed" means that the evidence can be repeated. What it means for the business, and whether the behaviour is intended, is for a person to judge.
+- "Confirmed" means that code could show this kind of weakness at this input. What it means for the business, and whether the behaviour is intended, is for a person to judge.
 - The agent proposed the CWE and the CVSS vector. Code computed the score from the vector: CVSS v4.0, base metrics only.
 - That a weakness is not listed does not mean that it is not there.
 - Secrets are left out by rules that can miss some. Read the report before you pass it on.

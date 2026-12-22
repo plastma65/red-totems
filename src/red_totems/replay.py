@@ -13,7 +13,7 @@ import hashlib
 import json
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -22,13 +22,15 @@ from red_totems import audit, signing
 from red_totems.audit import AuditLog
 from red_totems.controller import Containers, logged_run
 from red_totems.errors import Refused
+from red_totems.evidence import PAIRS, UNCOMPARED, checks, doubt, stored
 from red_totems.jsonl import Lines
 from red_totems.manifest import Manifest
-from red_totems.proof import CONFIRMED, FINDINGS, NOT_REPRODUCED, UNVERIFIED, Answer, Ask, Finding, doubt, holds, parse
+from red_totems.proof import CONFIRMED, FINDINGS, NOT_REPRODUCED, UNVERIFIED, Answer, Ask, Finding, holds, parse
 
 RESULTS, ANSWERS = "results.json", "answers.jsonl"
-FORMAT = "red-totems-results/1"
+FORMAT = "red-totems-results/2"
 ROUNDS = 2
+MOST_SENT = (2 + 2 * PAIRS) * ROUNDS  # to the same place: attack, control and code's own values, for an SQL injection
 SECONDS = 60  # for one request, with its wait for a turn at the proxy
 MOST_BODY = 500_000
 MOST_DATA = 18_000  # a request with the cookies that the target added; Windows allows about 32,000 characters in a command
@@ -123,11 +125,12 @@ class Replay:
         results = []
         try:
             for given, finding in findings:
-                status, reason, detail = self._judge(box, log, answers, finding)
+                status, reason, detail, own = self._judge(box, log, answers, finding)
                 self.counts[status] += 1
                 log.append("replay", "finding_replayed", number=finding.number, status=status, reason=reason)
                 self._show(f"{finding.number}. {status} ({reason}{': ' + detail if detail else ''}) {finding.title}")
-                results.append({"number": finding.number, "status": status, "reason": reason, "detail": detail, "finding": given})
+                results.append({"number": finding.number, "status": status, "reason": reason, "detail": detail, "finding": given,
+                                "own": [asdict(ask) for ask in own]})
         finally:
             kept = answers.close()
         data = json.dumps({"format": FORMAT, "client": self._manifest.client, "contract": self._manifest.contract,
@@ -136,23 +139,37 @@ class Replay:
         log.append("replay", "replay_ended", **self.counts, results_sha256=hashlib.sha256(data).hexdigest(), answers_sha256=kept)
         return "stopped" if self._over.is_set() else "finished"
 
-    def _judge(self, box: Containers, log: AuditLog, answers: Lines, finding: Finding) -> tuple[str, str, str]:
-        doubtful = doubt(finding)
+    def _judge(self, box: Containers, log: AuditLog, answers: Lines, finding: Finding) -> tuple[str, str, str, tuple[Ask, ...]]:
+        """The verdict, its reason, a detail, and the requests with which code itself showed the weakness."""
+        doubtful, shown_by, own = doubt(finding), "", ()
+
+        def sent(part: str, asks: Sequence[Ask]) -> Answer:
+            return self._last(box, log, answers, finding, turn, part, asks)
         try:
             for turn in range(1, ROUNDS + 1):
-                if not holds(finding, self._last(box, log, answers, finding, turn, "attack", finding.attack)):
-                    return NOT_REPRODUCED, "not_shown" if turn == 1 else "only_once", ""
-                # A control that says nothing is not worth its requests.
+                # The second time in another order. Otherwise a target that answers in turns, such as two servers of
+                # which one is out of date, could give each answer at the right moment.
+                for part in ("attack", "control") if turn % 2 else ("control", "attack"):
+                    if part == "attack":
+                        last = sent(part, finding.attack)
+                        if not holds(finding, last):
+                            return NOT_REPRODUCED, "not_shown" if turn == 1 else "only_once", "", ()
+                    elif doubtful not in UNCOMPARED:
+                        compared = sent(part, finding.control)
+                        if holds(finding, compared):
+                            # What an attack has stored may still be there.
+                            return (UNVERIFIED, "left_behind", "", ()) if stored(finding) else (NOT_REPRODUCED, "control_passed", "", ())
+                        if compared.status >= 500:  # it did not work, and so shows nothing about what is harmless
+                            return UNVERIFIED, "control_failed", "", ()
                 if doubtful:
                     continue
-                compared = self._last(box, log, answers, finding, turn, "control", finding.control)
-                if holds(finding, compared):
-                    return NOT_REPRODUCED, "control_passed", ""
-                if compared.status >= 500:  # it did not work, and so shows nothing about what is harmless
-                    return UNVERIFIED, "control_failed", ""
+                shown_by, tests = checks(finding, last)
+                if not tests or not all(test.passes(sent("check", test.asks)) for test in tests):
+                    return UNVERIFIED, "not_tied", "", ()
+                own = tuple(test.own for test in tests)
         except Unclear as unclear:
-            return UNVERIFIED, unclear.reason, unclear.detail
-        return (UNVERIFIED, doubtful, "") if doubtful else (CONFIRMED, "repeated", "")
+            return UNVERIFIED, unclear.reason, unclear.detail, ()
+        return (UNVERIFIED, doubtful, "", ()) if doubtful else (CONFIRMED, shown_by, "", own)
 
     def _last(self, box: Containers, log: AuditLog, answers: Lines, finding: Finding, turn: int, part: str,
               asks: Sequence[Ask]) -> Answer:
@@ -160,6 +177,8 @@ class Replay:
         jar: dict[tuple[str | None, str], str] = {}
         for place, ask in enumerate(asks, 1):
             where = {"finding": finding.number, "round": turn, "part": part, "request": place}
+            if part == "check":  # not in the finding, so say what was sent
+                where["sent"] = asdict(ask)
             try:
                 answer = self._send(box, log, ask, jar)
             except Unclear as unclear:

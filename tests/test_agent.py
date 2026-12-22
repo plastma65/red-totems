@@ -111,7 +111,7 @@ def test_the_model_hears_when_code_could_not_confirm_its_finding(play):
     model = Asked([{"tool": "report_finding", "arguments": finding} for finding in (SQL, NOTE, {**SQL, "cwe": "?"}, SQL)] + [{}])
     played = play(model)
     results = [turn.result for turn in model.turns]
-    assert results[0] == "Recorded as finding 1, unverified." and "identical except for its login" in results[1]
+    assert results[0] == "Recorded as finding 1, unverified." and "a person will decide. That is fine" in results[1]
     assert results[2] == "Not done: cwe must look like CWE-89." and results[3] == "Recorded as finding 3, unverified."
     assert [json.loads(line)["number"] for line in (played.folder / FINDINGS).read_text().splitlines()] == [1, 2, 3]
 

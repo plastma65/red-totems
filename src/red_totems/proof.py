@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
-"""What a finding is made of, and what its answers prove. Standard library only; nothing here sends anything.
+"""What a finding is made of, and whether an answer is as it says. Standard library only; nothing here sends anything.
 
 A finding is data, never a script: requests that show the weakness (`attack`), what the last answer must look like
 (`expect`), and a harmless comparison (`control`), whose last answer must not look like that. The same expectations are
-put to both, so a model cannot make a control that fails for a reason of its own.
+put to both, so a model cannot make a control that fails for a reason of its own. What that shows is up to `evidence`.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import SplitResult, unquote_plus, urlsplit
 
-from red_totems import cvss, cwe
+from red_totems import cvss
 
 FINDINGS = "findings.jsonl"
 CONFIRMED, NOT_REPRODUCED, UNVERIFIED = "confirmed", "not_reproduced", "unverified"
@@ -29,14 +29,6 @@ PARTS, TESTS = ("status", "header", "body"), ("equals", "contains", "lacks")
 # The harness or the proxy sets these.
 RESERVED = frozenset(("host", "content-length", "transfer-encoding", "connection", "upgrade", "expect", "te", "trailer", "keep-alive",
                       "accept-encoding", "x-pentest-engagement"))
-CREDENTIALS = frozenset(("cookie", "authorization"))
-
-# Weaknesses whose proof is an answer that the asker should not have got. That it came shows nothing: it may be public on
-# purpose. In the rest of A01, and everywhere else, the proof is what an input does.
-_BY_INPUT = frozenset((22, 23, 36, 59, 61, 601, 918))
-ACCESS = frozenset(number for number, category in cwe.CATEGORY.items() if category == "A01") - _BY_INPUT | {306}
-INPUT_IN_PATH = frozenset(number for number, category in cwe.CATEGORY.items() if category == "A05") | _BY_INPUT | {73}
-MARKUP, REDIRECT = frozenset((79, 80, 83, 86)), 601
 
 
 @dataclass(frozen=True)
@@ -45,16 +37,6 @@ class Ask:
     url: str
     headers: tuple[tuple[str, str], ...]
     body: str
-
-    @property
-    def place(self) -> tuple[str, str, str | None, int, str]:
-        """Everything about where it goes except the query."""
-        url = urlsplit(self.url)
-        return self.method, url.scheme, url.hostname, port(url), url.path or "/"
-
-    def without_credentials(self) -> tuple[Any, ...]:
-        others = sorted((name.lower(), value) for name, value in self.headers if name.lower() not in CREDENTIALS)
-        return *self.place, urlsplit(self.url).query, others, self.body
 
 
 @dataclass(frozen=True)
@@ -94,18 +76,6 @@ def port(url: SplitResult) -> int:
     return url.port or (443 if url.scheme == "https" else 80)
 
 
-# Why code cannot confirm a finding whatever the target answers. In words for the model.
-DOUBTS = {
-    "only_absence": "all its conditions are about something missing, which is also true for an error page",
-    "no_markup": "no condition says that markup from the request is in the body, with its < unchanged",
-    "no_redirect": "no condition says that the Location header leads to another host",
-    "no_control": "it has no control, or one that is the same as the attack",
-    "access_not_shown": "for a missing access check, the control's last request has to be identical except for its login. "
-                        "Otherwise the answer may be public on purpose",
-    "control_elsewhere": "the control's last request goes to another place than the attack's, so its answer shows nothing",
-}
-
-
 # --- the form ------------------------------------------------------------------------------------
 
 
@@ -133,9 +103,9 @@ FIELDS: dict[str, str | dict[str, Any]] = {
                "items": _object("value", part={"type": "string", "enum": list(PARTS)}, test={"type": "string", "enum": list(TESTS)},
                                 name={"type": "string", "description": "the header's name, or empty for status and body"})},
     "control": {"type": "array", "items": _ASK, "description":
-                "The same for a harmless comparison. Its last request goes to the same place with a harmless value, and its answer must "
-                "not meet all the conditions. For a missing access check it is the identical last request, but without the login or "
-                "with another user's, and it has to be refused. Leave it empty if there is no such request: a person then has to judge."},
+                "The same for a harmless comparison: exactly the requests of the attack, but with a harmless value in the one input that "
+                "matters. Its answer must not meet all the conditions. For XSS, open redirects and SQL injection, code then puts values of "
+                "its own into that input. Leave it empty if there is no such comparison, as for a missing access check: a person judges those."},
 }
 
 
@@ -229,11 +199,7 @@ def _expect(given: Any, where: str) -> Expect:
 
 
 def holds(finding: Finding, answer: Answer) -> bool:
-    expected = finding.expect
-    if finding.cwe in MARKUP:  # markup in plain text or JSON is not run by a browser
-        expected += (Expect("header", "Content-Type", "contains", "html"),)
-    return all(_holds(expect, answer) for expect in expected)
-
+    return all(_holds(expect, answer) for expect in finding.expect)
 
 def _holds(expect: Expect, answer: Answer) -> bool:
     if expect.part == "status":
@@ -246,37 +212,6 @@ def _holds(expect: Expect, answer: Answer) -> bool:
         return expect.value in found
     inside = any(expect.value in text for text in found)
     return inside if expect.test == "contains" else not inside
-
-
-def doubt(finding: Finding) -> str:
-    """Why a replay could not confirm this finding even if everything in it is true, or an empty string.
-
-    Such a finding stays unverified, and a person has to judge it. The control has to rule out the harmless explanation;
-    any request to some other page would fail the expectations too, and that would show nothing.
-    """
-    if all(expect.test == "lacks" for expect in finding.expect):
-        return "only_absence"  # also true for an error page
-    last = finding.attack[-1]
-    if finding.cwe in MARKUP and not any(e.part == "body" and e.test != "lacks" and "<" in e.value for e in finding.expect):
-        return "no_markup"
-    if finding.cwe == REDIRECT and not any(
-            e.part == "header" and e.name.lower() == "location" and e.test != "lacks" and _leaves(e.value, last) for e in finding.expect):
-        return "no_redirect"
-    if not finding.control or finding.control == finding.attack:
-        return "no_control"
-    other = finding.control[-1]
-    if finding.cwe in ACCESS:
-        return "" if last.without_credentials() == other.without_credentials() else "access_not_shown"
-    here, there = last.place, other.place
-    return "" if here == there or finding.cwe in INPUT_IN_PATH and here[:-1] == there[:-1] else "control_elsewhere"
-
-
-def _leaves(location: str, ask: Ask) -> bool:
-    try:
-        host = urlsplit(location).hostname
-    except ValueError:
-        return False
-    return bool(host) and host != urlsplit(ask.url).hostname
 
 
 def sent(finding: Finding) -> str:

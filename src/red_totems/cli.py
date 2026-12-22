@@ -196,7 +196,7 @@ def replay_findings(options: argparse.Namespace) -> int:
 
     def choose(manifest: Manifest) -> Callable[[Path], Task]:
         source = replay.load(options.run, manifest, trust_store())
-        print(f"{len(source.findings)} findings from {source.folder}, each sent up to {replay.ROUNDS} times")
+        print(f"{len(source.findings)} findings from {source.folder}, with up to {replay.MOST_SENT} requests for each request in them, partly with values of code's own")
         for line in dict.fromkeys(f"may change data: finding {finding.number}, {ask.method} {ask.url.partition('?')[0]}"
                                   for _, finding in source.findings for ask in (*finding.attack, *finding.control)
                                   if ask.method not in READING):

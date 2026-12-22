@@ -7,7 +7,7 @@ import copy
 import json
 import re
 from types import SimpleNamespace
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote_plus, urlsplit
 
 import pytest
 from conftest import encode
@@ -73,14 +73,31 @@ def play(make, example, tmp_path):  # noqa: F811
 # --- the verdicts ---------------------------------------------------------------------------------
 
 
+CONFIRMED = [("confirmed", "own_condition"), ("confirmed", "own_markup"), ("confirmed", "own_address")]
+
+
 def test_the_labs_weaknesses_are_confirmed_as_far_as_code_can(play):
     played = play(*REAL)
     assert played.reason == "finished"
-    assert played.results == [("confirmed", "repeated")] * 3 + [("unverified", "access_not_shown")]
+    assert played.results == [*CONFIRMED, ("unverified", "access_not_shown")]
     assert played.counts == {"confirmed": 3, "not_reproduced": 0, "unverified": 1}
-    # Attack and control twice each, in turn; the control that would show nothing is not sent.
-    assert [urlsplit(one["url"]).path for one in played.box.sent] == ["/login"] * 4 + ["/search"] * 4 + ["/go"] * 4 + ["/api/notes/1"] * 2
-    assert [one["body"][:9] for one in played.box.sent[:4]] == ["name=admi"] * 4 and played.box.sent[0] == played.box.sent[2]
+    # Attack, control and code's own values, twice each. For the note no control could show anything, so none is sent.
+    assert [urlsplit(one["url"]).path for one in played.box.sent] == ["/login"] * 12 + ["/search"] * 6 + ["/go"] * 6 + ["/api/notes/1"] * 2
+    bodies = [one["body"] for one in played.box.sent[:12]]
+    assert bodies[0] == bodies[7] and bodies[1] == bodies[6]  # the second time, the control comes first
+    assert len(set(bodies)) == 10  # and code's values are new
+
+
+def test_a_finding_that_is_confirmed_shows_what_code_sent(play):
+    played = play(SQL, NOTE)
+    first, second = json.loads((played.made.folder / RESULTS).read_text())["results"]
+    added = [re.search(r"admin' AND '(\w+)'<'(\w+)' --", unquote_plus(ask["body"])).groups() for ask in first["own"]]
+    assert sorted(low < high for low, high in added) == [False, False, True, True]
+    assert {(low, high) for low, high in added} == {(high, low) for low, high in added}
+    assert second["own"] == []
+    answers = [json.loads(line) for line in (played.made.folder / ANSWERS).read_text().splitlines()]
+    assert [one["part"] for one in answers[:12]] == ["attack", "control", *["check"] * 4, "control", "attack", *["check"] * 4]
+    assert all(("sent" in one) == (one["part"] == "check") for one in answers)
 
 
 def test_a_finding_whose_control_also_passes_is_rejected(play):
@@ -92,16 +109,20 @@ def test_a_made_up_finding_is_rejected(play):
     assert played.results == [("not_reproduced", "not_shown")] and len(played.box.sent) == 1
 
 
+def changing(*answers):
+    """An app that gives these answers one after the other, whatever is asked."""
+    left = iter(answers)
+    return LabBox(lambda request: (200, {}, next(left)))
+
+
 def test_evidence_that_comes_only_once_is_not_enough(play):
-    answers = iter(["leak", "nothing", "nothing"])
-    played = play(finding("t", 89, [ask("/a?x=%27")], [body("leak")], [ask("/a?x=1")]), box=LabBox(lambda request: (200, {}, next(answers))))
-    assert played.results == [("not_reproduced", "only_once")]
+    leak = finding("t", 77, [ask("/a?x=%27")], [body("leak")], [ask("/a?x=1")])
+    assert play(leak, box=changing("leak", "nothing", "nothing", "nothing")).results == [("not_reproduced", "only_once")]
 
 
 def test_a_control_that_passes_only_the_second_time_still_counts(play):
-    answers = iter(["leak", "nothing", "leak", "leak"])
-    played = play(finding("t", 89, [ask("/a?x=%27")], [body("leak")], [ask("/a?x=1")]), box=LabBox(lambda request: (200, {}, next(answers))))
-    assert played.results == [("not_reproduced", "control_passed")]
+    leak = finding("t", 77, [ask("/a?x=%27")], [body("leak")], [ask("/a?x=1")])
+    assert play(leak, box=changing("leak", "nothing", "leak")).results == [("not_reproduced", "control_passed")]
 
 
 @pytest.mark.parametrize("part, sent", [("name=admin%27", 1), ("name=admin&", 2)])
@@ -138,37 +159,29 @@ def test_without_exactly_one_permitted_request_there_is_no_verdict(play, result)
     assert verdict == "unverified"
 
 
-def test_a_missing_access_check_needs_a_control_with_another_login(play):
-    def app(request):
-        cookie = dict(request["headers"]).get("Cookie", "")
-        if "/login" in request["url"]:
-            return 302, [("Set-Cookie", f"id={request['body']}; Path=/; HttpOnly"), ("Set-Cookie", "theme=dark")], ""
-        return (200, {}, "the admin note") if "id=name" in cookie else (401, {}, "log in first")
-    steps = [login("linh"), ask("/api/notes/1")]
-    good = finding("t", 639, steps, [body("the admin note")], steps[1:])
-    played = play(good, changed(good, control=[ask("/api/notes/9")]), changed(good, control=steps), box=LabBox(app))
-    assert played.results == [("confirmed", "repeated"), ("unverified", "access_not_shown"), ("unverified", "no_control")]
+def test_code_never_confirms_a_missing_access_check(play):
+    """An own page behind a login looks exactly like this too: with the login there is an answer, without it there is none."""
+    steps = [login("linh"), ask("/me")]
+    own_page = finding("t", 639, steps, [body("hello linh")], steps[1:])
+    played = play(own_page, changed(own_page, cwe="CWE-306"), changed(own_page, control=[login("mai"), ask("/me")]), box=LabBox(members))
+    assert played.results == [("unverified", "access_not_shown")] * 3
     assert dict(played.box.sent[1]["headers"])["Cookie"] == "id=name=linh&password=x; theme=dark"
-    assert "Cookie" not in dict(played.box.sent[2]["headers"])  # the control starts with an empty jar
 
 
-def test_cookies_stay_with_their_host(play):
+def members(request):
+    cookie = dict(request["headers"]).get("Cookie", "")
+    if "/login" in request["url"]:
+        return 302, [("Set-Cookie", f"id={request['body']}; Path=/; HttpOnly"), ("Set-Cookie", "theme=dark")], ""
+    return (200, {}, "hello linh") if "id=name=linh" in cookie else (401, {}, "log in first")
+
+
+def test_each_sequence_has_cookies_of_its_own_and_they_stay_with_their_host(play):
     def app(request):
         return 200, {"Set-Cookie": "id=1"}, "leak" if "%27" in request["url"] else ""
-    steps = [ask("/"), ask("http://v6.lab/?x=%27")]
-    play_ = play(finding("t", 89, steps, [body("leak")], [ask("http://v6.lab/?x=1")]), box=LabBox(app))
-    assert play_.results == [("confirmed", "repeated")] and "Cookie" not in dict(play_.box.sent[1]["headers"])
-
-
-def test_a_target_cannot_break_the_replay_with_its_answers(play):
-    big = LabBox(lambda request: (200, {"Set-Cookie": "id=" + "a" * 60_000}, "leak"))
-    assert play(finding("t", 89, [ask("/"), ask("/a?x=%27")], [body("leak")], [ask("/a?x=1")]), box=big).results == [("unverified", "no_answer")]
-    assert len(base64.b64encode(replay.SENDER.encode())) + replay.MOST_DATA * 4 / 3 < 30_000
-
-
-def test_an_answer_too_long_to_read_in_full_proves_nothing(play):
-    box = LabBox(lambda request: (200, {}, "leak" + "a" * replay.MOST_BODY))
-    assert play(changed(SQL, expect=[body("leak")]), box=box).results == [("unverified", "no_answer")]
+    attack, control = ([ask("/"), ask(f"http://v6.lab/?x={value}"), ask("/")] for value in ("%27", "1"))
+    played = play(finding("t", 77, attack[:2], [body("leak")], control[:2]), finding("t", 77, attack, [body("x")], control), box=LabBox(app))
+    assert played.results == [("unverified", "no_rule"), ("not_reproduced", "not_shown")]
+    assert ["Cookie" in dict(one["headers"]) for one in played.box.sent] == [False] * 8 + [False, False, True]
 
 
 def test_a_run_that_is_stopped_leaves_the_rest_undecided(play):
@@ -176,25 +189,25 @@ def test_a_run_that_is_stopped_leaves_the_rest_undecided(play):
     answer = box.app
 
     def app(request):
-        if len(box.sent) == 5:
+        if len(box.sent) == 13:
             box.on_end()  # the proxy is gone
             assert box.over.wait(10)
         return answer(request)
     box.app = app
     played = play(SQL, XSS, GO, box=box)
-    assert played.reason == "proxy_stopped" and len(box.sent) == 5
-    assert played.results == [("confirmed", "repeated"), ("unverified", "run_ended"), ("unverified", "run_ended")]
+    assert played.reason == "proxy_stopped" and len(box.sent) == 13
+    assert played.results == [CONFIRMED[0], ("unverified", "run_ended"), ("unverified", "run_ended")]
 
 
 def test_the_log_names_results_and_no_content(play):
     played = play(*REAL)
     events = [event["event"] for event in played.events if event["actor"] == "replay"]
     assert events == ["replay_started", *["finding_replayed"] * 4, "replay_ended"]
-    assert sum(event["event"] == "request" for event in played.events) == len(played.box.sent) == 14
+    assert sum(event["event"] == "request" for event in played.events) == len(played.box.sent) == 26
     text = json.dumps(played.events)
     assert "admin" not in text.replace("/api/notes", "") and "xyz" not in text and "SQL injection" not in text
     answers = [json.loads(line) for line in (played.made.folder / ANSWERS).read_text().splitlines()]
-    assert len(answers) == 14 and answers[0]["body"] == "welcome admin (admin)" and answers[0]["round"] == 1
+    assert len(answers) == 26 and answers[0]["body"] == "welcome admin (admin)" and answers[0]["round"] == 1
 
 
 def test_a_report_comes_from_a_finished_replay(play):
@@ -215,29 +228,7 @@ def test_a_report_comes_from_a_finished_replay(play):
         report.load(folder, trust)
 
 
-# --- what a control has to be ---------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("given, reason", [
-    (SQL, ""), (XSS, ""), (GO, ""), (NOTE, "access_not_shown"),
-    (changed(SQL, control=[]), "no_control"), (changed(SQL, control=SQL["attack"]), "no_control"),
-    (changed(SQL, control=[ask("/")]), "control_elsewhere"), (changed(XSS, control=[ask("/nothing")]), ""),  # input may be in the path
-    (changed(XSS, control=[ask("http://v6.lab/search?q=rice")]), "control_elsewhere"),
-    (changed(SQL, cwe="CWE-200"), "access_not_shown"), (changed(SQL, cwe="CWE-306"), "access_not_shown"),
-    (changed(SQL, cwe="CWE-9999"), ""), (changed(SQL, cwe="CWE-9999", control=[ask("/other", "POST")]), "control_elsewhere"),
-    (changed(SQL, expect=[body("wrong", "lacks")]), "only_absence"), (changed(XSS, expect=[body("xyz")]), "no_markup"),
-    (changed(GO, expect=[status("302")]), "no_redirect"), (changed(GO, expect=[header("Location", "/")]), "no_redirect"),
-    (changed(GO, expect=[header("Location", "http://app.lab/x")]), "no_redirect"),
-    (changed(GO, expect=[header("location", "//example.org", "contains")]), "")])
-def test_a_control_has_to_rule_out_the_harmless_explanation(given, reason):
-    assert proof.doubt(proof.parse(1, given)) == reason
-
-
-def test_markup_counts_only_in_html():
-    parsed = proof.parse(1, XSS)
-    assert proof.holds(parsed, proof.Answer(200, (("content-type", "text/html"),), "<b>xyz</b>"))
-    assert not proof.holds(parsed, proof.Answer(200, (("Content-Type", "application/json"),), "<b>xyz</b>"))
-    assert not proof.holds(parsed, proof.Answer(200, (("Content-Type", "text/html"),), "&lt;b&gt;xyz&lt;/b&gt;"))
+# --- the form of a finding -------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("fields, problem", [

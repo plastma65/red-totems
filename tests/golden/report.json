@@ -23,7 +23,7 @@
     {
       "number": 2,
       "status": "confirmed",
-      "reason": "repeated",
+      "reason": "own_condition",
       "detail": "",
       "title": "SQL injection in the login form",
       "cwe": 89,
@@ -63,12 +63,26 @@
           "body": "name=admin&password=[hidden]"
         }
       ],
+      "own": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=admin%27%20AND%20%27abc%27%3C%27xyz%27%20--&password=[hidden]"
+        },
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=admin%27%20AND%20%27xyz%27%3C%27abc%27%20--&password=[hidden]"
+        }
+      ],
       "may_change_data": true
     },
     {
       "number": 4,
       "status": "confirmed",
-      "reason": "repeated",
+      "reason": "own_condition",
       "detail": "",
       "title": "Passwords in the `users` table, such as [hidden]",
       "cwe": 89,
@@ -168,12 +182,20 @@
           "body": "<a/>"
         }
       ],
+      "own": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=x&password=[hidden]"
+        }
+      ],
       "may_change_data": true
     },
     {
       "number": 1,
       "status": "confirmed",
-      "reason": "repeated",
+      "reason": "own_markup",
       "detail": "",
       "title": "Reflected XSS in the search",
       "cwe": 79,
@@ -203,6 +225,14 @@
         {
           "method": "GET",
           "url": "http://app.lab/search?q=rice",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "own": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/search?q=%3Cq0f1e2%20onclick%3Dq0f1e2%3Exyz",
           "headers": [],
           "body": ""
         }
@@ -252,6 +282,7 @@
           "body": ""
         }
       ],
+      "own": [],
       "may_change_data": false
     },
     {
@@ -291,6 +322,7 @@
           "body": ""
         }
       ],
+      "own": [],
       "may_change_data": true
     },
     {
@@ -323,6 +355,7 @@
         }
       ],
       "control": [],
+      "own": [],
       "may_change_data": false
     },
     {
@@ -362,6 +395,7 @@
           "body": ""
         }
       ],
+      "own": [],
       "may_change_data": false
     }
   ]

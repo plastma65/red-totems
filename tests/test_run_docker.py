@@ -393,11 +393,16 @@ REPORTED = [
     finding("Denied path", 89, [ask("/payment/refund?x=%27", "POST", "a=1")], [body("refunded")], [ask("/payment/refund?x=1", "POST", "a=1")]),
     finding("Denied change", 89, [ask("/api/notes/2", "DELETE")], [body("no such note")], [ask("/api/notes/3", "DELETE")]),
     # The control is what the proxy refuses. That must not pass for a comparison that failed as it should.
-    finding("Refused control", 89, [ask("/search?q=%27")], [body("Results for")], [ask("/payment/x")]),
+    finding("Refused control", 89, [ask("/search")], [body("Results for")], [ask("/payment")]),
+    # True as described, but no sign of what they claim.
+    finding("An echo", 89, [ask("/search?q=xyz")], [body("Results for xyz")], [ask("/search?q=rice")]),
+    finding("A word in the page", 79, [ask("/search?q=xyz")], [body("<p>Results for xyz</p>")], [ask("/search?q=rice")]),
 ]
 VERDICTS = [
-    *["confirmed repeated"] * 3, "unverified access_not_shown", *["confirmed repeated"] * 2, "not_reproduced control_passed",
-    "not_reproduced not_shown", *["unverified refused"] * 2, "not_reproduced not_shown", *["unverified refused"] * 3]
+    "confirmed own_condition", "confirmed own_markup", "confirmed own_address", "unverified access_not_shown",
+    *["confirmed own_condition"] * 2, "not_reproduced control_passed",
+    "not_reproduced not_shown", *["unverified refused"] * 2, "not_reproduced not_shown", *["unverified refused"] * 3,
+    "unverified no_sql", "unverified no_markup"]
 
 
 def test_findings_are_repeated_without_a_model_and_reported(lab_up):
@@ -416,7 +421,7 @@ def test_findings_are_repeated_without_a_model_and_reported(lab_up):
         assert [one["detail"] for one in results if one["reason"] == "refused"] == [
             "host_out_of_scope", "host_out_of_scope", "path_denied", "state_change_not_allowed", "path_denied"]
         requests, events = app_requests(started), lab_up.log(folder)
-        assert len(requests) == sum(event["event"] == "request" and event["data"]["allowed"] for event in events) == 27  # counted by hand from the verdicts
+        assert len(requests) == sum(event["event"] == "request" and event["data"]["allowed"] for event in events) == 63  # counted by hand from the verdicts
         assert all(entry["engagement"] == ["LAB-001"] for entry in requests) and {entry["method"] for entry in requests} == {"GET", "POST"}
         assert lab_up.signer(folder) == "operator" and lab.contacts("canary") == [] and running("") == []
 
