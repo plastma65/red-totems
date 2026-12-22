@@ -192,8 +192,9 @@ Limits to know about:
 - One run at a time.
 - `transcript.jsonl` holds the whole conversation with the model, and so whatever the target answered, passwords
   included. Delete it when the manifest's `retention_days` are over; nothing does that for you yet.
-- A machine too busy to renew the lease within 6 seconds ends the run with `proxy_stopped`. A model that runs on the same
-  machine makes this more likely, so leave it some room.
+- If the proxy does not see the lease renewed within 6 seconds, the run ends with `proxy_stopped`. A model that uses every
+  core of the same machine can cause this. Ollama on Windows runs its `llama-server` process at a raised priority, ahead
+  of Docker: set it to "Below normal" in the Task Manager after the model has loaded, or run the model on another machine.
 - The agent's commands are stopped after 2 minutes, and the model sees at most 8,000 characters of their output.
 - The audit log leaves out URL queries and stores only a hash of each command, because both may hold passwords.
 - Every connection to the proxy leaves one log entry, even without a complete HTTP request. If what arrived was not
