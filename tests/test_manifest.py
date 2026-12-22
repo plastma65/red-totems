@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import json
 import re
@@ -6,7 +6,7 @@ import re
 import pytest
 from conftest import encode
 
-from harness.manifest import ManifestError, parse
+from red_totems.manifest import ManifestError, parse
 
 
 def change(manifest, path, value):

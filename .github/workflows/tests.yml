@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -e ".[test]"
-      - run: harness --version
+      - run: red-totems --version
       - run: python -m pytest -m "not docker"
 
   docker:

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Runs the checks in `in_proxy_image` where mitmproxy is: inside the proxy's own image, without a network."""
 
@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from harness.containers import LOCKED_DOWN, build, docker, image
-from harness.sandbox import PROXY_MODULES
+from red_totems.containers import LOCKED_DOWN, build, docker, image
+from red_totems.sandbox import PROXY_MODULES
 
 pytestmark = pytest.mark.docker
 

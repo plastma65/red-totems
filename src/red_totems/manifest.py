@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Reads an engagement manifest strictly. Standard library only; signatures are in `signing`.
 
@@ -17,8 +17,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, TypeVar
 from zoneinfo import available_timezones
 
-from harness.errors import Refused
-from harness.policy import CHANGE_METHODS, NEVER, Network, Policy, StateChange, Target, Window
+from red_totems.errors import Refused
+from red_totems.policy import CHANGE_METHODS, NEVER, Network, Policy, StateChange, Target, Window
 
 SCHEMA = "engagement/1"
 MAX_BYTES = 1 << 20

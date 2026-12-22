@@ -5,7 +5,7 @@ Ngày 2026-12-22. **Kết quả: được, D1 đứng vững, với các điều
 `mitmproxy` nối tới đúng địa chỉ IP mà `policy.decide()` đã duyệt, trong khi SNI, việc kiểm tra chứng chỉ và header
 `Host` vẫn dùng tên miền. Sau khi ghim, không có lần phân giải tên nào nữa.
 
-**Cập nhật khi xong M2:** code thử nghiệm đã được thay bằng proxy thật, `src/harness/proxy.py`. Các ca kiểm tra dưới đây,
+**Cập nhật khi xong M2:** code thử nghiệm đã được thay bằng proxy thật, `src/red_totems/proxy.py`. Các ca kiểm tra dưới đây,
 kể cả ca đối chứng, nay nằm trong `tests/in_proxy_image` và chạy trên proxy thật. Code thử nghiệm còn ở commit `9c94778`.
 Phần dưới giữ nguyên như lúc thử, trừ vài ghi chú về M2.
 

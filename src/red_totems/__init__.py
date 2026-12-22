@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Authorized web application pentests by an AI agent, with scope enforced outside the model."""
 

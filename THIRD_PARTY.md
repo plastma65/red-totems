@@ -12,10 +12,10 @@ Installed as dependencies, not copied into this repository. Licences read from e
 
 ## In the container images
 
-`harness` builds these images on the user's machine, on first use. The repository contains only the recipes in
-`src/harness/images`, and no image is distributed. Anyone who does distribute one takes on the terms below.
+`red-totems` builds these images on the user's machine, on first use. The repository contains only the recipes in
+`src/red_totems/images`, and no image is distributed. Anyone who does distribute one takes on the terms below.
 
-The proxy's image. Exact versions are in `src/harness/images/proxy/requirements.txt`. Licences read from the metadata of
+The proxy's image. Exact versions are in `src/red_totems/images/proxy/requirements.txt`. Licences read from the metadata of
 the installed packages and the component lists inside the two Rust packages:
 
 | Library | Licence | Used for |
@@ -30,5 +30,5 @@ the installed packages and the component lists inside the two Rust packages:
 None of them has to be taken under the GPL or AGPL.
 
 All images start from `python:3.12-slim`: Python (PSF-2.0) on Debian. Debian contains GPL programs such as bash and
-coreutils, which run as separate programs and are not part of `harness`. The sandbox's image adds curl (curl licence)
+coreutils, which run as separate programs and are not part of `red-totems`. The sandbox's image adds curl (curl licence)
 and ca-certificates (MPL-2.0 and GPL-2.0-or-later) from Debian.

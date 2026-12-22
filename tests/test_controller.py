@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """The controller with stand-ins for the containers."""
 
@@ -11,13 +11,13 @@ from datetime import timedelta
 import pytest
 from conftest import WORKING_HOURS, encode
 
-from harness import audit, controller, signing
-from harness.audit import LOG_NAME, read_chain
-from harness.cli import _printable
-from harness.controller import SHARED, Run
-from harness.errors import Refused
-from harness.manifest import parse
-from harness.sandbox import Result
+from red_totems import audit, controller, signing
+from red_totems.audit import LOG_NAME, read_chain
+from red_totems.cli import _printable
+from red_totems.controller import SHARED, Run
+from red_totems.errors import Refused
+from red_totems.manifest import parse
+from red_totems.sandbox import Result
 
 
 class FakeBox:

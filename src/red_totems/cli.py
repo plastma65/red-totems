@@ -1,6 +1,6 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
-"""The `harness` command. Exit codes: 0 fine, 1 refused or stopped, 2 wrong usage, 3 an intact log that was never sealed."""
+"""The `red-totems` command. Exit codes: 0 fine, 1 refused or stopped, 2 wrong usage, 3 an intact log that was never sealed."""
 
 from __future__ import annotations
 
@@ -15,18 +15,18 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from harness import __version__, audit, lab, signing
-from harness.containers import LABEL, remove
-from harness.controller import SHARED, Run
-from harness.errors import Refused
-from harness.labnet import check_targets
-from harness.manifest import DAYS, parse
-from harness.policy import Policy, check_time
-from harness.sandbox import Box
+from red_totems import __version__, audit, lab, signing
+from red_totems.containers import LABEL, remove
+from red_totems.controller import SHARED, Run
+from red_totems.errors import Refused
+from red_totems.labnet import check_targets
+from red_totems.manifest import DAYS, parse
+from red_totems.policy import Policy, check_time
+from red_totems.sandbox import Box
 
 
 def home() -> Path:
-    return Path(os.environ.get("HARNESS_HOME") or Path.home() / ".harness")
+    return Path(os.environ.get("RED_TOTEMS_HOME") or Path.home() / ".red-totems")
 
 
 def trust_store() -> signing.TrustStore:
@@ -186,8 +186,8 @@ def _printable(output: bytes) -> str:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="harness", description="Authorized pentests with scope enforced outside the model.")
-    parser.add_argument("--version", action="version", version=f"harness {__version__}")
+    parser = argparse.ArgumentParser(prog="red-totems", description="Authorized pentests with scope enforced outside the model.")
+    parser.add_argument("--version", action="version", version=f"red-totems {__version__}")
     commands = parser.add_subparsers(title="commands", metavar="command")
 
     command = commands.add_parser("keygen", help="make a signing key")

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """The lab's three servers: `app` is vulnerable on purpose, `canary` must never be reached, `dns` answers for *.lab.
 
@@ -19,7 +19,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
 
-from harness.labnet import NAMES
+from red_totems.labnet import NAMES
 
 LOCK = threading.Lock()
 

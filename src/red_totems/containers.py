@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """A thin layer over the Docker command line. Standard library only."""
 
@@ -13,9 +13,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-from harness.errors import Refused
+from red_totems.errors import Refused
 
-LABEL = "harness"
+LABEL = "red-totems"
 PACKAGE = Path(__file__).parent
 
 # Ctrl-C is for the controller, which then stops things in order; Docker's client must not see it.
@@ -47,7 +47,7 @@ def image(name: str, modules: tuple[str, ...] = (), extra: dict[str, bytes] | No
     """The tag of this image, built first if needed. The tag is a hash of what goes in, so it is never out of date."""
     folder = PACKAGE / "images" / name
     files = {path.name: path.read_bytes() for path in folder.iterdir() if path.is_file()}
-    files |= {f"harness/{module}.py": (PACKAGE / f"{module}.py").read_bytes() for module in modules}
+    files |= {f"red_totems/{module}.py": (PACKAGE / f"{module}.py").read_bytes() for module in modules}
     return build(name, files | (extra or {}))
 
 
@@ -55,7 +55,7 @@ def build(name: str, files: dict[str, bytes]) -> str:
     # The same content whatever line ends the checkout has.
     files = {path: data.replace(b"\r\n", b"\n") for path, data in sorted(files.items())}
     digest = hashlib.sha256(repr(files).encode()).hexdigest()
-    tag = f"harness-{name}:{digest[:16]}"
+    tag = f"red-totems-{name}:{digest[:16]}"
     if docker("image", "ls", "--quiet", tag):
         return tag
     context = io.BytesIO()

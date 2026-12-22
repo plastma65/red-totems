@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import base64
 import os
@@ -8,9 +8,9 @@ from datetime import timedelta
 import pytest
 from conftest import WORKING_HOURS, encode
 
-from harness import signing
-from harness.errors import Refused
-from harness.signing import TrustStore
+from red_totems import signing
+from red_totems.errors import Refused
+from red_totems.signing import TrustStore
 
 
 @pytest.fixture

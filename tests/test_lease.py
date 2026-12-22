@@ -1,8 +1,8 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import pytest
 
-from harness.lease import LIMIT_SECONDS, POLL_SECONDS, RENEW_SECONDS, Lease, Watch
+from red_totems.lease import LIMIT_SECONDS, POLL_SECONDS, RENEW_SECONDS, Lease, Watch
 
 
 class Clock:

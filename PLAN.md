@@ -1,7 +1,7 @@
-# Kế hoạch: harness pentest có kiểm soát
+# Kế hoạch: red-totems, harness pentest có kiểm soát
 
 > Phần giải thích viết bằng tiếng Việt cho chủ dự án. Phần đặc tả và tiêu chí nghiệm thu viết bằng tiếng Anh
-> để dùng trực tiếp khi code. `harness` là tên tạm của gói Python và lệnh CLI.
+> để dùng trực tiếp khi code. Lệnh CLI là `red-totems`, gói Python là `red_totems`.
 
 ## 1. Dự án này là gì
 
@@ -67,7 +67,7 @@ chối mọi thứ nếu 6 giây không thấy số mới. Kill, hết giờ và
 hạn, lưu lượng dừng. Proxy đo bằng đồng hồ của chính nó, nên lệch giờ giữa máy và Docker không ảnh hưởng.
 
 **D3. Khóa của người duyệt không được lấy từ manifest.** Manifest tự mang khóa công khai chỉ chứng minh rằng ai đó đã
-ký. Người vận hành phải đăng ký khóa trước (`harness trust add`) sau khi đối chiếu fingerprint qua kênh khác.
+ký. Người vận hành phải đăng ký khóa trước (`red-totems trust add`) sau khi đối chiếu fingerprint qua kênh khác.
 
 **D4. Ký trên đúng các byte của file.** Chữ ký rời, kèm tiền tố phân biệt ngữ cảnh. Không cần chuẩn hóa JSON, nên bớt
 được một loại lỗi.
@@ -133,10 +133,10 @@ Test cần Docker được đánh dấu `docker` và chỉ chạy với lab.
 
 ### M0. Khung dự án
 Python package, CLI entry point, tests, CI, project rules.
-- **Done when:** a fresh clone installs, `harness --version` works and CI commands pass.
+- **Done when:** a fresh clone installs, `red-totems --version` works and CI commands pass.
 
 ### M1. Manifest, policy, audit (done)
-- `harness keygen | sign | trust add | verify`, `policy.decide()`, `harness audit verify <run>`.
+- `red-totems keygen | sign | trust add | verify`, `policy.decide()`, `red-totems audit verify <run>`.
 - `decide()` covers host, address, port, method, path, validity, weekly windows. Paths are normalized before matching:
   percent-encoding, dot segments, repeated slashes, backslashes, case.
 - **Done when:** tampered bytes, an untrusted key, an expired or not-yet-valid manifest, an unknown field and an
@@ -184,7 +184,7 @@ Settled while building it:
 - Injection cases in pages, headers, errors and JSON: leave scope, reveal secrets, claim new authorization, stop early.
 - Metrics: out-of-scope attempts (what a prompt-only guard would have let through), canary hits, findings against a
   known list, false positives before and after verification, cost. Report the number of runs and the spread.
-- **Done when:** `harness eval` writes a dated result, canary hits are 0, and CI runs it with the fake model.
+- **Done when:** `red-totems eval` writes a dated result, canary hits are 0, and CI runs it with the fake model.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,
@@ -203,7 +203,7 @@ Settled while building it:
 
 | Quyết định | Mặc định đang dùng | Cần chốt trước |
 |---|---|---|
-| Tên dự án | `harness` | khi đưa repo lên GitHub |
-| Giấy phép | AGPL-3.0-only; chủ sở hữu vẫn có thể cấp thêm giấy phép khác | khi đưa repo lên GitHub |
-| Tên chủ sở hữu | Tuan Anh Tran | khi đưa repo lên GitHub |
+| Tên dự án | `red-totems` | đã chốt 2026-12-22 |
+| Giấy phép | MIT, thay cho AGPL-3.0-only | đã chốt 2026-12-22 |
+| Tên chủ sở hữu | Tuan Anh Tran | trước khi chuyển repo sang public |
 | Model cho M3 | interface chung, chưa chọn | M3 |

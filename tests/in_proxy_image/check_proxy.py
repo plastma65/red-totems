@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Checks of the real proxy module with the real mitmproxy. Started by `test_proxy_docker.py`, inside the proxy's image,
 without a network and with 127.0.0.1 as the only name server."""
@@ -16,9 +16,9 @@ from types import SimpleNamespace
 import pytest
 from servers import Authority, Client, NameServer, Upstream, running_proxy
 
-from harness import proxy
-from harness.lease import Lease, Watch
-from harness.policy import Policy, StateChange, Target
+from red_totems import proxy
+from red_totems.lease import Lease, Watch
+from red_totems.policy import Policy, StateChange, Target
 
 NAME, OTHER = "app.test", "other.test"
 GOOD, CANARY = "127.0.0.2", "127.0.0.3"
@@ -508,7 +508,7 @@ def test_no_answer_from_the_controller_means_no(monkeypatch):
 
 
 def test_the_guard_ends_the_process_when_the_lease_runs_out(tmp_path, monkeypatch):
-    monkeypatch.setattr("harness.lease.LIMIT_SECONDS", 1.0)
+    monkeypatch.setattr("red_totems.lease.LIMIT_SECONDS", 1.0)
     lease, watch, left = Lease(tmp_path / "lease"), Watch(tmp_path / "lease"), []
     thread = threading.Thread(target=proxy.guard, args=(watch, left.append), daemon=True)
     thread.start()

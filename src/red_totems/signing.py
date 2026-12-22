@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Ed25519 keys, the list of trusted keys, manifest signatures and audit seals.
 
@@ -22,10 +22,10 @@ from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey, Ed25519PublicKey
 
-from harness import audit
-from harness.errors import Refused
-from harness.manifest import KEY_ID, MAX_BYTES, SCHEMA, Manifest, parse
-from harness.policy import check_validity
+from red_totems import audit
+from red_totems.errors import Refused
+from red_totems.manifest import KEY_ID, MAX_BYTES, SCHEMA, Manifest, parse
+from red_totems.policy import check_validity
 
 SEAL_NAME = "audit.seal"
 # What is signed starts with its purpose, so a signature for one thing is never valid for another.

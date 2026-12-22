@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import json
 from datetime import datetime, timedelta, timezone
@@ -6,14 +6,14 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from conftest import encode
 
-from harness import __version__, signing
-from harness.audit import LOG_NAME, AuditLog
-from harness.cli import main
+from red_totems import __version__, signing
+from red_totems.audit import LOG_NAME, AuditLog
+from red_totems.cli import main
 
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
-    monkeypatch.setenv("HARNESS_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("RED_TOTEMS_HOME", str(tmp_path / "home"))
     monkeypatch.chdir(tmp_path)
 
 
@@ -30,7 +30,7 @@ def test_version_is_printed(capsys):
     with pytest.raises(SystemExit) as stopped:
         main(["--version"])
     assert stopped.value.code == 0
-    assert capsys.readouterr().out == f"harness {__version__}\n"
+    assert capsys.readouterr().out == f"red-totems {__version__}\n"
 
 
 @pytest.mark.parametrize("arguments", [["--no-such-option"], ["trust"], ["sign", "x.json"], ["trust", "add", "x.pub", "--name", "A"]])

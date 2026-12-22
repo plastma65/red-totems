@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """The local lab: a vulnerable app, a canary that must never be reached, and a name server.
 
@@ -19,11 +19,11 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from harness import labnet
-from harness.containers import CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
-from harness.errors import Refused
+from red_totems import labnet
+from red_totems.containers import CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
+from red_totems.errors import Refused
 
-NETWORK = "harness-lab"
+NETWORK = "red-totems-lab"
 LAB_LABEL = f"{LABEL}=lab"
 ROLES = {"dns": labnet.DNS, "app": labnet.APP, "canary": labnet.CANARY}
 
@@ -37,13 +37,13 @@ def up(folder: Path) -> None:
     docker("network", "create", *CLOSED, "-o", "com.docker.network.bridge.gateway_mode_ipv6=isolated", "--ipv6",
            "--subnet", str(labnet.LAB_V4), "--subnet", str(labnet.LAB_V6), "--label", LAB_LABEL, NETWORK)
     for role, (v4, v6) in ROLES.items():
-        docker("run", "--detach", "--name", f"harness-lab-{role}", "--label", LAB_LABEL, *LOCKED_DOWN,
+        docker("run", "--detach", "--name", f"red-totems-lab-{role}", "--label", LAB_LABEL, *LOCKED_DOWN,
                *mount(folder / "server", "/tls"), "--network", NETWORK, "--ip", v4, "--ip6", v6, tag, role)
     deadline = time.monotonic() + 20
     for role in ROLES:
         while not contacts(role, "started"):
             if time.monotonic() > deadline:
-                raise Refused("lab_failed", f"{role} did not start: {docker('logs', '--tail', '20', f'harness-lab-{role}')}")
+                raise Refused("lab_failed", f"{role} did not start: {docker('logs', '--tail', '20', f'red-totems-lab-{role}')}")
             time.sleep(0.1)
 
 
@@ -57,12 +57,12 @@ def authority(folder: Path) -> str:
     try:
         return (folder / "ca.pem").read_text(encoding="ascii")
     except OSError as error:
-        raise Refused("no_lab", "start the lab first: harness lab up") from error
+        raise Refused("no_lab", "start the lab first: red-totems lab up") from error
 
 
 def contacts(role: str, *events: str) -> list[dict[str, Any]]:
     """What reached one of the lab's servers, oldest first."""
-    entries = [json.loads(line) for line in docker("logs", f"harness-lab-{role}").splitlines() if line.startswith("{")]
+    entries = [json.loads(line) for line in docker("logs", f"red-totems-lab-{role}").splitlines() if line.startswith("{")]
     return [entry for entry in entries if (entry["event"] in events if events else entry["event"] != "started")]
 
 
@@ -70,7 +70,7 @@ def _certificates(folder: Path) -> None:
     """One certificate for every name, the canary included, so that TLS never hides a mistake of the proxy."""
     now = datetime.now(timezone.utc)
     ca_key, key = ec.generate_private_key(ec.SECP256R1()), ec.generate_private_key(ec.SECP256R1())
-    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "harness lab CA")])
+    issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "red-totems lab CA")])
 
     def certificate(name: x509.Name, public: ec.EllipticCurvePublicKey) -> x509.CertificateBuilder:
         return (x509.CertificateBuilder().subject_name(name).issuer_name(issuer).public_key(public)

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """One run's containers: the sandbox, and the proxy that is its only way out. Needs the Docker command line."""
 
@@ -16,10 +16,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harness import labnet
-from harness.containers import APART, CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
-from harness.errors import Refused
-from harness.lab import NETWORK
+from red_totems import labnet
+from red_totems.containers import APART, CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
+from red_totems.errors import Refused
+from red_totems.lab import NETWORK
 
 PROXY_PORT = 8080
 PROXY_MODULES = ("__init__", "errors", "policy", "manifest", "labnet", "lease", "proxy")
@@ -40,7 +40,7 @@ class Box:
     """`folder` holds the two things the containers may read: the lease, and the certificate the proxy makes."""
 
     def __init__(self, folder: Path, manifest: bytes, upstream_ca: str, seconds: int) -> None:
-        self.name = f"harness-{secrets.token_hex(4)}"
+        self.name = f"red-totems-{secrets.token_hex(4)}"
         self._folder, self._manifest, self._upstream_ca, self._seconds = folder, manifest, upstream_ca, seconds
         self._label = f"{LABEL}.run={self.name}"
         self._labels = ("--label", f"{LABEL}=run", "--label", self._label)

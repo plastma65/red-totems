@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """M2's "done when", against the real lab. It replaces a lab that is already up, and removes it at the end."""
 
@@ -15,10 +15,10 @@ from pathlib import Path
 
 import pytest
 
-from harness import controller, lab, labnet, signing
-from harness.audit import read_chain
-from harness.containers import APART, LABEL, docker, remove
-from harness.lease import LIMIT_SECONDS
+from red_totems import controller, lab, labnet, signing
+from red_totems.audit import read_chain
+from red_totems.containers import APART, LABEL, docker, remove
+from red_totems.lease import LIMIT_SECONDS
 
 pytestmark = pytest.mark.docker
 
@@ -49,15 +49,15 @@ class Lab:
         return path
 
     def start(self, command, **valid):
-        """`harness run` in a process of its own. Its folder is the only one in `runs-<n>`."""
+        """`red-totems run` in a process of its own. Its folder is the only one in `runs-<n>`."""
         path = self.manifest(**valid)
         runs = self.folder / f"runs-{self.count}"
         # The interpreter itself: on Windows a virtual environment's python.exe only starts another process.
         python = getattr(sys, "_base_executable", None) or sys.executable
         process = subprocess.Popen(
-            [python, "-X", "utf8", "-m", "harness", "run", str(path), "--key", str(self.folder / "operator.key"),
+            [python, "-X", "utf8", "-m", "red_totems", "run", str(path), "--key", str(self.folder / "operator.key"),
              "--runs", str(runs), command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
-            env={**os.environ, "HARNESS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+            env={**os.environ, "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
         process.runs = runs
         return process
 
@@ -88,7 +88,7 @@ def lab_up(tmp_path_factory):
 
 def app_clock():
     """The app's own clock, which also stamps its log: no difference between clocks enters the measurements."""
-    return float(docker("exec", "harness-lab-app", "python", "-c", "import time; print(time.time())"))
+    return float(docker("exec", "red-totems-lab-app", "python", "-c", "import time; print(time.time())"))
 
 
 def app_requests(since=0.0):
@@ -351,7 +351,7 @@ def test_traffic_ends_when_the_engagement_does(lab_up):
 @pytest.fixture
 def in_process(lab_up):
     """Runs the controller inside this process, so that a test can break a part of it."""
-    from harness.cli import main
+    from red_totems.cli import main
 
     def execute(command):
         path = lab_up.manifest()
@@ -364,9 +364,9 @@ def in_process(lab_up):
             for name, handler in before.items():
                 signal.signal(getattr(signal, name), handler)
         return code, next(runs.iterdir())
-    os.environ["HARNESS_HOME"] = str(lab_up.home)
+    os.environ["RED_TOTEMS_HOME"] = str(lab_up.home)
     yield execute
-    del os.environ["HARNESS_HOME"]
+    del os.environ["RED_TOTEMS_HOME"]
     remove(f"{LABEL}=run")
 
 
@@ -417,14 +417,14 @@ def test_a_log_that_cannot_be_written_ends_the_run(lab_up, in_process, monkeypat
 
 
 def test_a_target_outside_the_lab_is_refused_before_anything_starts(lab_up, capsys, monkeypatch):
-    from harness.cli import main
+    from red_totems.cli import main
     path = lab_up.manifest()
     content = json.loads(path.read_text(encoding="utf-8"))
     content["scope"]["allow"].append({"host": "example.com", "ports": [443]})
     path.write_text(json.dumps(content), encoding="utf-8")
     signing.signature_path(path).unlink()
     signing.sign_manifest(path, path.read_bytes(), signing.load_private(lab_up.folder / "approver.key"))
-    monkeypatch.setenv("HARNESS_HOME", str(lab_up.home))
+    monkeypatch.setenv("RED_TOTEMS_HOME", str(lab_up.home))
     runs = lab_up.folder / "never"
     assert main(["run", str(path), "--key", str(lab_up.folder / "operator.key"), "--runs", str(runs), "true"]) == 1
     assert "not_the_lab" in capsys.readouterr().err and not runs.exists()

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """The enforcement point. Runs in its own container and is the only way out of the sandbox.
 
@@ -30,10 +30,10 @@ from mitmproxy.options import Options
 from mitmproxy.proxy.server_hooks import ServerConnectionHookData
 from mitmproxy.tools.dump import DumpMaster
 
-from harness.labnet import in_lab
-from harness.lease import POLL_SECONDS, Watch
-from harness.manifest import Manifest, parse
-from harness.policy import Reason, Request, decide
+from red_totems.labnet import in_lab
+from red_totems.lease import POLL_SECONDS, Watch
+from red_totems.manifest import Manifest, parse
+from red_totems.policy import Reason, Request, decide
 
 LEASE_PATH = Path("/lease/lease")
 ENGAGEMENT_HEADER = "X-Pentest-Engagement"

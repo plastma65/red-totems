@@ -1,13 +1,13 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 from pathlib import Path
 
 import pytest
 from conftest import encode
 
-from harness import labnet
-from harness.errors import Refused
-from harness.manifest import parse
+from red_totems import labnet
+from red_totems.errors import Refused
+from red_totems.manifest import parse
 
 LAB_EXAMPLE = Path(__file__).parents[1] / "examples" / "lab.example.json"
 

@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import hashlib
 import json
@@ -6,10 +6,10 @@ import threading
 
 import pytest
 
-from harness import signing
-from harness.audit import LOG_NAME, AuditError, AuditLog, _canonical, read_chain
-from harness.errors import Refused
-from harness.signing import SEAL_NAME, TrustStore
+from red_totems import signing
+from red_totems.audit import LOG_NAME, AuditError, AuditLog, _canonical, read_chain
+from red_totems.errors import Refused
+from red_totems.signing import SEAL_NAME, TrustStore
 
 
 @pytest.fixture
@@ -143,7 +143,7 @@ def test_a_failed_write_stops_the_log_for_good(tmp_path, monkeypatch):
         raise OSError("disk full")
 
     with monkeypatch.context() as patched:
-        patched.setattr("harness.audit.os.fsync", full)
+        patched.setattr("red_totems.audit.os.fsync", full)
         with pytest.raises(AuditError, match="disk full"):
             log.append("proxy", "request")
     with pytest.raises(AuditError, match="failed earlier"):

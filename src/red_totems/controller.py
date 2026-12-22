@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """One run, from the first entry in the audit log to its seal.
 
@@ -20,12 +20,12 @@ from typing import Any, Protocol
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from harness import __version__, signing
-from harness.audit import AuditError, AuditLog, Chain
-from harness.errors import Refused
-from harness.lease import RENEW_SECONDS, Lease
-from harness.policy import check_time
-from harness.sandbox import OnEvent, Result
+from red_totems import __version__, signing
+from red_totems.audit import AuditError, AuditLog, Chain
+from red_totems.errors import Refused
+from red_totems.lease import RENEW_SECONDS, Lease
+from red_totems.policy import check_time
+from red_totems.sandbox import OnEvent, Result
 
 SHARED = "shared"  # the part of the run's folder that containers can read; removed at the end
 
@@ -140,4 +140,4 @@ class Run:
         try:
             step()
         except Refused as error:  # without a lease the proxy ends by itself
-            self._problems.append(f"{error}; `harness lab down` removes what is left")
+            self._problems.append(f"{error}; `red-totems lab down` removes what is left")

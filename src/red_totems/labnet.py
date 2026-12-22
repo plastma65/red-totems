@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Where the lab lives, and the rule that nothing else may be a target (D6). Standard library only.
 
@@ -9,8 +9,8 @@ from __future__ import annotations
 
 import ipaddress
 
-from harness.errors import Refused
-from harness.policy import Address, Policy
+from red_totems.errors import Refused
+from red_totems.policy import Address, Policy
 
 # 198.18.0.0/15 is set aside for test networks, so it should not hide anything on the operator's own network.
 LAB_V4 = ipaddress.ip_network("198.18.77.0/24")

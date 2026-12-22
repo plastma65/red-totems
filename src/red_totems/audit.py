@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """An append-only log in which every entry carries the hash of the one before it. Standard library only.
 
@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from harness.errors import Refused
+from red_totems.errors import Refused
 
 LOG_NAME = "audit.jsonl"
 START = "0" * 64

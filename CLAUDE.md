@@ -19,6 +19,6 @@ A pentest harness for authorized engagements. Read `PLAN.md` before changing cod
 
 ## Code
 - Python 3.11+. `policy`, `audit` and `lease` use only the standard library.
-- Source files start with the SPDX and copyright lines used in `src/harness/__init__.py`.
+- Source files start with the SPDX and copyright lines used in `src/red_totems/__init__.py`.
 - Unit tests use no network, no paid model and no Docker. Mark tests that need Docker with `docker`.
 - Run `python -m pytest -m "not docker"` before committing.

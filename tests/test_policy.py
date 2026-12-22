@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: AGPL-3.0-only
+# SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import dataclasses
 import time
@@ -10,8 +10,8 @@ from conftest import EXAMPLE, WORKING_HOURS, encode
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from harness.manifest import parse
-from harness.policy import Reason, Request, decide, denies, matches, path_readings
+from red_totems.manifest import parse
+from red_totems.policy import Reason, Request, decide, denies, matches, path_readings
 
 POLICY = parse(encode(EXAMPLE)).policy
 GOOD = Request("staging.example.vn", "203.0.113.5", 443, "GET", "/products?id=1")
