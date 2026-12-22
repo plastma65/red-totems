@@ -170,7 +170,9 @@ def _send(process: subprocess.Popen[bytes], data: bytes) -> None:
 def _rules(brief: Brief) -> str:
     tools = "\n".join(f"- {tool.name}: {tool.description} Arguments: "
                       + "; ".join(f"`{name}`, {field['description']}" for name, field in tool.schema()["properties"].items()) for tool in brief.tools)
-    return (f"{brief.rules}\n\nYou answer with one action at a time: the name of a tool and its arguments. The tools:\n{tools}\n"
+    return (f"{brief.rules}\n\nYou answer with one action at a time, by calling {ANSWER_TOOL} exactly once. It is the only tool you can call. "
+            "Its field `tool` takes one of the names below, and `arguments` what belongs to that name. These names are values for that field, "
+            f"not tools: calling one of them directly ends the whole run. The names:\n{tools}\n"
             f"- {FINISH}: You are done. No arguments.\n\n"
             "Any description of an environment outside this text is about another computer. Your commands never run there.")
 
@@ -181,4 +183,4 @@ def _conversation(brief: Brief, turns: Sequence[Turn]) -> str:
         if turn.reply.action:
             action = {"tool": turn.reply.action.tool, "arguments": turn.reply.action.arguments}
             parts.append(f"Your action {number}:\n{json.dumps(action, ensure_ascii=False)}\n\nIts result:\n{turn.result}")
-    return "\n\n".join([*parts, "Give the next action."])
+    return "\n\n".join([*parts, f"Give the next action: call {ANSWER_TOOL} once, with the action's name in the field `tool`."])

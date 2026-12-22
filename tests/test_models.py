@@ -371,6 +371,25 @@ def test_claude_code_can_finish(program):
     assert program.says(INIT, result({"tool": "finish", "arguments": {}})).ask(BRIEF, (), 20, 1).action is None
 
 
+def test_claude_code_is_told_that_the_names_of_actions_are_not_tools(program):
+    program.says(INIT, GOOD).ask(BRIEF, [Turn(Reply(Action("note", {"text": "x"})), "Noted.")], 20, 1)
+    seen = program.seen()
+    rules = seen["arguments"][seen["arguments"].index("--system-prompt") + 1]
+    before, names = rules.split("The names:")
+    assert f"by calling {ANSWER_TOOL} exactly once. It is the only tool you can call." in before
+    assert "not tools: calling one of them directly ends the whole run" in before
+    assert all(f"\n- {name}: " in names for name in (*(tool.name for tool in BRIEF.tools), "finish"))
+    assert seen["input"].endswith(f"call {ANSWER_TOOL} once, with the action's name in the field `tool`.")
+
+
+def test_claude_code_that_calls_an_action_as_a_tool_still_ends_the_run(program):
+    called = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "note", "input": {"text": "x"}}]}}
+    error = failure(program.says(INIT, called, 3, GOOD), seconds=20)
+    assert (error.reason, error.again) == ("claude_code_not_confined", False) and "it used the tool note" in error.detail
+    time.sleep(0.2)
+    assert not (program.folder / "finished").exists()
+
+
 USED = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "Bash", "input": {}}]}}
 GOOD = result({"tool": "shell", "arguments": {"command": "id"}})
 
