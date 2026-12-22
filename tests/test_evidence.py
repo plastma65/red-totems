@@ -248,6 +248,12 @@ def test_the_one_input_is_found_and_replaced(attack, control, value, changed_to)
     assert evidence.put(claim.attack[1], where, "N '/") == proof.parse(1, finding("t", 89, [changed_to], [status("200")], [])).attack[0]
 
 
+@pytest.mark.parametrize("depth", [500, 2000, 5000])
+def test_json_of_any_depth_is_only_a_value(depth):
+    attack, control = (ask("/a", "POST", "[" * depth + value + "]" * depth, **JSON) for value in ("1", "2"))
+    assert evidence.doubt(proof.parse(1, finding("t", 78, [attack], [status("200")], [control]))) == "no_rule"
+
+
 @pytest.mark.parametrize("url, location, host", [
     # As `new URL(location, url).hostname` in JavaScript, compared once with Node, except for the dot at the end of a host.
     ("http://app.lab/a", "/b", "app.lab"), ("http://app.lab/a", "b", "app.lab"), ("http://app.lab/a", "", "app.lab"),

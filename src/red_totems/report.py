@@ -15,6 +15,7 @@ import hashlib
 import json
 import re
 import textwrap
+import unicodedata
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -29,8 +30,27 @@ HIDDEN = "[hidden]"
 LEAST_SECRET = 6  # shorter ones, such as the "x" in password=x, would blot out ordinary words
 SECRET_NAMES = frozenset(("pass", "passwd", "password", "passphrase", "pwd", "secret", "token", "key", "apikey", "session", "sessionid",
                           "sid", "auth", "authorization", "cookie", "otp", "pin", "credential", "credentials", "jwt", "csrf", "xsrf",
-                          "signature", "sig"))
-TELLING = SECRET_NAMES | {"reset", "invite", "invitation", "verify", "confirm", "confirmation", "activate", "magic", "unsubscribe", "share"}
+                          "signature", "sig", "passcode", "mk", "mapin", "maotp", "matma"))
+# These give a name away wherever they are in it, as in "accesstoken" or "mat_khau_moi". Vietnamese ones without marks.
+SECRET_PARTS = ("password", "passwd", "passphrase", "secret", "token", "apikey", "session", "cookie", "credential", "signature",
+                "matkhau", "bimat", "maxacnhan", "maxacthuc", "khoaapi", "phiendangnhap")
+# In a path, what follows such a word is often all it takes to use the address, unless it is an ordinary word.
+TELLING = frozenset(("reset", "invite", "invitation", "verify", "confirm", "confirmation", "activate", "magic", "unsubscribe", "share",
+                     "xacnhan", "xacthuc", "kichhoat", "datlai", "loimoi"))
+ORDINARY = frozenset(("callback", "change", "create", "delete", "forgot", "logout", "refresh", "request", "resend", "revoke", "signin",
+                      "signup", "status", "update", "validate"))
+# A name and its value within some other text. The value is only looked at, so that it can hold a name as well.
+_VALUES = (
+    # password=x, "token": "x", also with escaped quotes
+    re.compile(r"""(?<![\w.-])([\w.-]+)[\\"'\]]*\s*(?:=>|[=:])\s*(?=(?P<quote>\\*["'])(?P<value>.*?)(?:(?<!\\)(?P=quote)|\Z))""", re.DOTALL),
+    re.compile(r"""(?<![\w.-])([\w.-]+)[\\"'\]]*\s*(?:=>|[=:])\s*(?=(?:(?:bearer|basic)\s+)?(?P<value>[^\s"'\\&;,<>(){}]+))""", re.IGNORECASE),
+    # <password>x</password>
+    re.compile(r"<([\w.:-]+)[^<>]*>(?=(?:<!\[CDATA\[)?(?P<value>.*?)(?:</|\]\]>|\Z))", re.DOTALL),
+    # name="password", an empty line, and x, as in a multipart body
+    re.compile(r"""\bname=["']?([^"'\r\n;]+)[^\r\n]*\r?\n(?:[^\r\n]+\r?\n)*\r?\n(?=(?P<value>.*?)(?:\r?\n--|\Z))""", re.DOTALL),
+)
+_IN_ADDRESS = re.compile(r"://[^/\s:@]*:(?P<value>[^/\s@]+)@")  # http://user:x@host
+_NO_VALUE = re.compile(r"\$\w+|\[?String!?\]?!?|\[hidden\]?")  # a variable or a type in GraphQL, or already left out
 HARMLESS = re.compile(r"(?i)CVE-\d{4}-\d{4,}|argon2id")
 
 
@@ -130,8 +150,26 @@ def _secretive(word: str) -> bool:
 
 
 def _named_secret(name: str) -> bool:
-    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", unquote_plus(name))
-    return bool(SECRET_NAMES & {word.lower() for word in words} or SECRET_NAMES & {"".join(words).lower()})
+    words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", _plain(unquote_plus(name)))
+    whole = "".join(words).lower()
+    return bool(SECRET_NAMES & {whole, *(word.lower() for word in words)}) or any(part in whole for part in SECRET_PARTS)
+
+
+def _plain(text: str) -> str:
+    """Vietnamese without its marks."""
+    letters = unicodedata.normalize("NFD", text.replace("đ", "d").replace("Đ", "D"))
+    return "".join(letter for letter in letters if not unicodedata.combining(letter))
+
+
+def _telling(name: str) -> bool:
+    return _named_secret(name) or re.sub(r"[\W_]", "", _plain(unquote(name)).lower()) in TELLING
+
+
+def _within(text: str) -> list[tuple[int, int]]:
+    """Where in some text, of whatever format, the values of secret names are."""
+    found = [match.span("value") for pattern in _VALUES for match in pattern.finditer(text) if _named_secret(match[1])]
+    found += [match.span("value") for match in _IN_ADDRESS.finditer(text)]
+    return sorted((start, end) for start, end in found if text[start:end].strip() and not _NO_VALUE.fullmatch(text[start:end]))
 
 
 def _random(text: str) -> bool:
@@ -164,7 +202,22 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
         return HIDDEN if value else value
 
     def check(name: str, value: str) -> str:
-        return keep_out(value) if _named_secret(name) or _random(unquote_plus(value)) else value
+        return keep_out(value) if _named_secret(name) or _random(unquote_plus(value)) else inside(value)
+
+    def inside(text: str, layers: int = 3) -> str:
+        """Without the secrets in a value that is itself an address, JSON, a query or the like."""
+        shown, last = "", 0
+        for start, end in _within(text):
+            keep_out(text[start:end])
+            if end > last:
+                shown, last = shown + text[last:max(start, last)] + HIDDEN, end
+        shown += text[last:]
+        if "://" in shown or shown.startswith("/"):
+            place, question, query = shown.partition("?")
+            shown = path(place) + question + query
+        # Percent signs can hide one from the patterns. Then nothing of the value is shown, nor if there is no end to them.
+        decoded = unquote_plus(shown)
+        return shown if decoded == shown or layers and inside(decoded, layers - 1) == decoded else HIDDEN
 
     def header(name: str, value: str) -> str:
         if _named_secret(name):
@@ -174,9 +227,10 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
         return check(name, value)
 
     def path(text: str) -> str:
+        def key(before: str, part: str) -> bool:
+            return len(part) >= LEAST_SECRET and _telling(before) and not (_telling(part) or part.lower() in ORDINARY or part == HIDDEN)
         parts = text.split("/")
-        # What follows a word such as "reset" is often all it takes to use the address.
-        return "/".join(keep_out(part) if _random(unquote(part)) or len(part) >= LEAST_SECRET and before.lower() in TELLING else part
+        return "/".join(keep_out(part) if _random(unquote(part)) or key(before, part) else inside(part)
                         for before, part in zip(["", *parts], parts))
 
     def form(text: str) -> str:
@@ -189,7 +243,7 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
         if isinstance(value, list):
             return [walk(item, hidden) for item in value]
         text = value if isinstance(value, str) else json.dumps(value)
-        return keep_out(text) if hidden or _random(text) else value
+        return keep_out(text) if hidden or _random(text) else inside(value) if isinstance(value, str) else value
     address, question, query = ask.url.partition("?")
     host, slash, place = address.partition("://")[2].partition("/")
     address = f"{address.partition('://')[0]}://{host}{slash}{path(place)}"
@@ -201,8 +255,8 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
         try:
             body = json.dumps(walk(json.loads(body)), ensure_ascii=False) if body else ""
         except (ValueError, RecursionError):  # some other form: all or nothing
-            if any(_named_secret(word) for word in re.findall(r"\w+", body)):
-                body = keep_out(body)
+            shown = inside(body)
+            body = keep_out(body) if shown != body or any(_named_secret(word) for word in re.findall(r"\w+", body)) else body
     return {"method": ask.method, "url": address + question + form(query),
             "headers": [[name, header(name, value)] for name, value in ask.headers], "body": body}
 

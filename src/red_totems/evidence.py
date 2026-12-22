@@ -60,8 +60,9 @@ def _kind(ask: Ask) -> str:
     if "x-www-form-urlencoded" in given:
         return "form"
     try:
-        return "json" if isinstance(json.loads(ask.body), (dict, list)) else "body"
-    except (ValueError, RecursionError):
+        whole = json.loads(ask.body)
+        return "json" if isinstance(whole, (dict, list)) and _leaves(whole) else "body"
+    except (ValueError, RecursionError):  # no JSON, or too deep
         return "body"
 
 

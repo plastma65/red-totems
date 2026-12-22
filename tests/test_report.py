@@ -111,8 +111,46 @@ def test_an_address_that_is_a_key_by_itself_is_hidden(path, secret):
     assert secret not in told([ask(path)], f"see {secret}")
 
 
+JSON, XML = {"Content_Type": "application/json"}, {"Content_Type": "text/xml"}
+INSIDE = {
+    "an address in a header": lambda secret: ask("/l", Referer=f"http://app.lab/x?token={secret}"),
+    "a path in a header": lambda secret: ask("/l", Referer=f"http://app.lab/reset/{secret}"),
+    "a login in an address": lambda secret: ask("/l", Referer=f"http://linh:{secret}@app.lab/"),
+    "an address in a query": lambda secret: ask(f"/l?next=http%3A%2F%2Fapp.lab%2Fx%3Ftoken%3D{secret}"),
+    "encoded twice": lambda secret: ask(f"/l?next=http%253A%252F%252Fapp.lab%252Fx%253Ftoken%253D{secret}"),
+    "JSON in a form": lambda secret: ask("/l", "POST", f'data={{"password":"{secret}"}}'),
+    "encoded JSON in a form": lambda secret: ask("/l", "POST", "data=" + quote(f'{{"password": "{secret}"}}')),
+    "JSON in JSON": lambda secret: ask("/l", "POST", json.dumps({"data": json.dumps({"a": [{"password": secret}]})}), **JSON),
+    "GraphQL": lambda secret: ask("/l", "POST", json.dumps({"query": f'mutation{{login(name:"linh", password:"{secret}")}}'}), **JSON),
+    "XML": lambda secret: ask("/l", "POST", f"<a><user>linh</user><w:Password type='x'>{secret}</w:Password></a>", **XML),
+    "CDATA": lambda secret: ask("/l", "POST", f"<password><![CDATA[{secret}]]></password>", **XML),
+    "multipart": lambda secret: ask("/l", "POST", f'--b\r\nContent-Disposition: form-data; name="password"\r\nX: y\r\n\r\n{secret}\r\n--b--',
+                                    Content_Type="multipart/form-data; boundary=b"),
+    "plain text": lambda secret: ask("/l", "POST", f"user: linh\npassword: {secret}\n", Content_Type="text/plain"),
+    **{name: lambda secret, name=name: ask("/l", "POST", f"{name}={secret}") for name in (
+        "mat_khau", "matkhau", "matKhauMoi", "m%E1%BA%ADt_kh%E1%BA%A9u", "ma_otp", "ma_pin", "ma_xac_nhan", "user%5Bpassword%5D", "accesstoken")},
+}
+
+
+@pytest.mark.parametrize("secret", ["correcthorse", "Qv7tmpWord"])
+@pytest.mark.parametrize("name", INSIDE)
+def test_a_secret_within_another_value_is_hidden(name, secret):
+    assert secret not in told([INSIDE[name](secret)], f"the value {secret} works")
+
+
+def test_a_value_that_is_encoded_without_end_is_hidden():
+    assert "%2525" not in told([ask("/l?q=%" + "25" * 5000)])
+
+
+def test_only_the_secret_in_a_value_is_hidden():
+    shown = told([ask("/l?q=%27%20OR%201%3D1%20--", Referer="http://app.lab/x?token=correcthorse&page=2"),
+                  ask("/g", "POST", json.dumps({"query": "mutation($password: String!){login(password: $password)}"}), **JSON)], "a String")
+    assert "http://app.lab/x?token=[hidden]&page=2" in shown and "q=%27%20OR%201%3D1%20--" in shown
+    assert "login(password: $password)" in shown and "a String" in shown
+
+
 def test_ordinary_addresses_stay_readable():
-    for path in ("/api/v2/notes/17", "/product-12-red-shoe-2024", "/a/really-long-but-ordinary-name.html", "/reset", "/search?q=%3Cb%3Exyz%3C/b%3E"):
+    for path in ("/api/v2/notes/17", "/product-12-red-shoe-2024", "/a/really-long-but-ordinary-name.html", "/reset", "/auth/callback", "/verify/password", "/search?q=%3Cb%3Exyz%3C/b%3E"):
         assert ask(path)["url"] in told([ask(path)])
 
 
