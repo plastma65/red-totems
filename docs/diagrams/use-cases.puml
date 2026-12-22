@@ -50,4 +50,6 @@ UC7 ..> UC6 : <<extend>>
 UC7 ..> UC10 : <<extend>>
 UC10 ..> verify : <<include>>
 UC10 ..> seal : <<include>>
+UC11 ..> verify : <<include>>
+UC11 ..> seal : <<include>>
 @enduml

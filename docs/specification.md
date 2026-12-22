@@ -82,8 +82,7 @@ target is a local lab.
 
 ![Use cases](diagrams/use-cases.svg)
 
-UC11 begins with a run of its own, so it includes checking the manifest and sealing a log as UC10 does. The drawing leaves
-those two arrows out.
+UC11 begins with a run of its own, so it includes checking the manifest and sealing a log as UC10 does.
 
 | Use case | Who | Result | Command |
 |---|---|---|---|
@@ -1448,7 +1447,7 @@ GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.
 - flaws in Docker, the kernel or `mitmproxy` themselves
 - any target other than the lab, which the code refuses
 - the Claude API with a real key
-- how well any model finds weaknesses, or fills in the form of a finding, which M5 measures. No real model has used that form yet.
+- how well any model finds weaknesses, or fills in the form of a finding, which M5 measures. Only one run with a real model has used that form.
 - reports in other Markdown readers than GitHub's kind
 - an outside review, which M6 requires
 
@@ -1459,6 +1458,11 @@ open redirect with weak evidence. Claude Code was declined by Claude's safeguard
 Claude Code with Claude Opus 5.5 was not declined: in 8 steps and about a minute it reported all 4 weaknesses that are built
 into the lab, and no false one. These are single runs, and that level does not cover penetration testing, so another run
 may be declined.
+
+A second run with Claude Code, with the form of a finding that M4 brought, reported the same 4 weaknesses in 7 steps and
+about a minute. The replay confirmed 3 of them and left the missing access check `unverified`, as it should. In step 8 the
+model called `note` as if it were a tool of Claude Code, which has no such tool, so nothing ran. The run ended with
+`claude_code_not_confined` all the same: any use of a tool ends it, and that stays so.
 
 ## 14. Outside the specification
 
