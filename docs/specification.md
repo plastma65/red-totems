@@ -1175,8 +1175,8 @@ command, whoever wrote it.
 | Proxy | `python -m pytest -m docker tests/test_proxy_docker.py` | Docker | the real proxy code with the real `mitmproxy`, in a container without a network |
 | End to end | `python -m pytest -m docker tests/test_run_docker.py` | Docker | whole runs against the lab |
 
-The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real model. The end-to-end tests replace a lab that is running and stop every
-other run on the machine. The two Docker sets can run at the same time.
+The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real
+model. The end-to-end tests replace a lab that is running and stop every other run on the machine. The two Docker sets can run at the same time.
 
 ### 13.1 How safety claims are tested
 

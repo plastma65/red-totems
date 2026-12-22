@@ -192,7 +192,8 @@ class Linker:
 def graph() -> dict[str, object]:
     root = ROOT / "src" / PACKAGE
     package = [load(path, ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__"))
-               for path in sorted(root.rglob("*.py")) if path.parent != root or not path.stem.startswith("__")]
+               for path in sorted(root.rglob("*.py")) if (path.parent != root or not path.stem.startswith("__"))
+               and (path.parent / "__init__.py").exists()]  # and not the programs that are only copied into an image
     tests = [load(path, path.stem) for path in sorted((ROOT / "tests").rglob("*.py"))]
     linker = Linker(package)
     known, modules = linker.known, linker.modules
