@@ -87,6 +87,11 @@ SAFE = {
     "in the title": (page(lambda q: f"<title>{q}</title>"), xss("<b>xyz</b>"), "not_tied"),
     "in a script's text": (page(lambda q: f"<script>var q = {json.dumps(q)}</script>"), xss("<b>xyz"), "not_tied"),
     "in a comment": (page(lambda q: f"<!-- {q} -->"), xss("<b>xyz</b>"), "not_tied"),
+    "in a comment that never ends": (page(lambda q: f"<!-- a > {q}"), xss("<b>xyz</b>"), "not_tied"),
+    "in a tag that never ends": (page(lambda q: f'<a title="a > {q}'), xss("<b>xyz</b>"), "not_tied"),
+    # For a browser, the first </script> here does not end the script.
+    "in a script with a comment": (
+        page(lambda q: f"<p>\n<script>\n<!--<script></script> {q}</script>"), xss("<b>xyz</b>"), "not_tied"),
     "in JSON": (page(lambda q: json.dumps(q), {"Content-Type": "application/json"}), xss("<b>xyz</b>"), "not_tied"),
     "in plain text": (page(str, {"Content-Type": "text/plain; note=text/html"}), xss("<b>xyz</b>"), "not_tied"),
     "without a type": (page(str, {}), xss("<b>xyz</b>"), "not_tied"),
@@ -148,6 +153,7 @@ WEAK = {
     "out of an attribute": (page(lambda q: f'<input value="{q}">'), xss("<svg/onload=", '"><svg/onload=alert(1)>')),
     "out of a text area": (page(lambda q: f"<textarea>{q}</textarea>"), xss("</textarea><img", "</textarea><img src=x onerror=alert(1)>")),
     "out of a script": (page(lambda q: f"<script>var q = '{q}'</script>"), xss("</script><script>", "</script><script>alert(1)</script>")),
+    "after a comment": (page(lambda q: f"<!-- a -->\n\n<p>it's {q}"), xss("<b>xyz</b>")),
     "on an error page": (page(str, code=404), xss("<b>xyz</b>")),
     "in the path": (lambda request: (404, HTML, unquote(urlsplit(request["url"]).path)),
                     xss("<b>xyz", attack=[ask("/%3Cb%3Exyz")], control=[ask("/rice")])),

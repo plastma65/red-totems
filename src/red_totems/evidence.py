@@ -231,17 +231,23 @@ def conditions(value: str) -> tuple[str, str] | tuple[()]:
 
 
 class _Page(HTMLParser):
-    def __init__(self, mark: str) -> None:
+    def __init__(self, mark: str, body: str) -> None:
         super().__init__()
-        self._mark, self._inside, self.found = mark, "", False
+        self._mark, self._lines, self._inside, self.found = mark, body.split("\n"), "", False
 
     def handle_starttag(self, tag: str, attrs: Sequence[tuple[str, str | None]]) -> None:
         if self._inside:
             return
         if tag in _INERT:
             self._inside = tag
-        elif tag == self._mark and ("onclick", self._mark) in [(name, (value or "").lower()) for name, value in attrs]:
+        elif tag == self._mark and not self._in_comment() and ("onclick", self._mark) in [(name, (value or "").lower()) for name, value in attrs]:
             self.found = True
+
+    def _in_comment(self) -> bool:
+        """Whether a comment is still open before this tag, which inside a script can keep the script open as well."""
+        line, column = self.getpos()
+        before = "\n".join([*self._lines[:line - 1], self._lines[line - 1][:column]])
+        return before.rfind("<!--") > before.rfind("-->")
 
     def handle_startendtag(self, tag: str, attrs: Sequence[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)  # a browser ignores the slash of <textarea/>
@@ -261,10 +267,9 @@ def runs(answer: Answer, mark: str) -> bool:
     saved = any(value.strip().lower().startswith("attachment") for value in _header(answer, "content-disposition"))
     if kinds != ["text/html"] or saved or 300 <= answer.status < 400:
         return False
-    page = _Page(mark)
+    page = _Page(mark, answer.body)
     try:
-        page.feed(answer.body)
-        page.close()
+        page.feed(answer.body)  # without close(), which would guess at a comment or a tag that never ends
     except (AssertionError, ValueError):  # it gives up on some broken pages
         return False
     return page.found
