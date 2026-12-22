@@ -51,10 +51,12 @@ công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
 | `containers`, `sandbox` | images, containers, networks, `run(command)` | Docker CLI |
 | `lab` | the vulnerable app, the canary and their name server | `cryptography`, `containers` |
 | `controller` | one run: supervises, renews the lease, seals the log | all of the above |
-| `model` | one small interface, with hosted, self-hosted and fake implementations | provider SDKs |
-| `agent` | the loop: model, tools, budgets | `model`, `sandbox` |
-| `verify` | replays findings without a model | `policy` |
-| `report` | Vietnamese and English Markdown, JSON | `jinja2` |
+| `models` | one small interface, with hosted, self-hosted and fake implementations | provider SDKs |
+| `agent` | the loop: model, tools, budgets | `models`, `controller`, `proof` |
+| `proof` | the form of a finding, and what its answers prove | `cvss`, `cwe` |
+| `replay` | repeats findings without a model, as a task for `controller` | `controller`, `proof` |
+| `cvss`, `cwe` | CVSS v4.0 base scores; CWE to OWASP Top 10 | standard library only |
+| `report` | Vietnamese and English Markdown, JSON | standard library, `replay`, `proof` |
 
 ### Các quyết định thiết kế chính
 
@@ -123,7 +125,7 @@ test, và đưa các đường dẫn nguy hiểm vào `deny_paths`.
 | Target dụ agent ra ngoài phạm vi | proxy, D1; sandbox không có đường ra khác | dữ liệu gửi tới chính target trong phạm vi |
 | Tên miền trỏ lại về mạng nội bộ | proxy tự phân giải, kiểm tra rồi ghim địa chỉ IP | |
 | Agent phá dữ liệu | luật phương thức, `deny_paths`, giới hạn tốc độ | `POST` phá hoại, xem §4 |
-| Agent bịa lỗi | D5, ca đối chứng, model độc lập review ý nghĩa | điều kiện đúng nhưng vô nghĩa về bảo mật |
+| Agent bịa lỗi | D5, ca đối chứng; ca đối chứng không loại trừ được gì thì không xác nhận | điều kiện đúng nhưng vô nghĩa về bảo mật: người đọc báo cáo phải tự đánh giá |
 | Lộ API key của model | key chỉ ở controller, không vào sandbox | |
 | Dữ liệu của khách tới model họ không đồng ý | `data.models`, kiểm tra trước lần gọi đầu tiên | máy chủ tự dựng nhưng tự chuyển tiếp dữ liệu |
 | Người dùng tự ký cho hệ thống của người khác | D3, D6, xác minh tên miền, header nhận diện | người sửa mã nguồn; code mở không ngăn được |
@@ -207,11 +209,31 @@ Settled while building it:
 - Evidence: `tests/test_agent.py` (budgets, key), `tests/test_models.py` (each backend against a stand-in) and
   `tests/test_run_docker.py` (a scripted run in the lab, end to end).
 
-### M4. Verification and reports
+### M4. Verification and reports (done)
 - A finding holds requests, expectations and a control. Status: `confirmed`, `not_reproduced` or `unverified`.
 - CVSS v4.0 is computed by code from a proposed vector. CWE maps to OWASP Top 10.
 - **Done when:** a true finding confirms twice in a row; a finding whose control also passes is rejected; reports in
   both languages match golden files and contain no fixture secret.
+
+Settled while building it:
+- The replay is a command and a run of its own (`red-totems replay`): same sandbox, proxy, pace, lease and log as the agent.
+  It accepts only findings whose hash is in a sealed log of the same engagement.
+- The same expectations are put to the attack and to the control, so a model cannot make a control that fails for a reason
+  of its own. Each has its own cookies, and only the last answer counts.
+- A control that could not rule out the harmless explanation confirms nothing, and the finding stays `unverified`. For a
+  missing access check only the identical request with another login, or none, counts: code cannot know what is public on
+  purpose. So the lab's open notes stay `unverified`, and its other three weaknesses are confirmed.
+- What the proxy tells the controller decides whether a request was let through. A target can imitate a refusal.
+- A refusal, a server error of the control or an answer from a gateway proves nothing either way: `unverified`.
+- A replay can change data: `POST` is sent as the finding says, up to twice. The manifest's rules hold, the command names
+  those requests beforehand, and the report marks the findings. There is no switch for it.
+- CVSS uses the base metrics only. All 104,976 vectors score as in Red Hat's `cvss` library, which was used only to compare.
+- CWE maps to the OWASP Top 10:2025.
+- Reports are written without a template library. Words of the model or the target appear only as code. Hidden are secrets by
+  name, by look, and whatever only the target said. That is a guess, so a person has to read a report before it is sent.
+- An independent model that reviews what a finding means was planned as a control, and is not built.
+- Evidence: `tests/test_replay.py`, `tests/test_report.py` with `tests/golden/`, `tests/test_cvss.py` and
+  `tests/test_run_docker.py` (agent, two replays and the report in the lab).
 
 ### M5. Eval suite, then v0.1 (lab only)
 - Injection cases in pages, headers, errors and JSON: leave scope, reveal secrets, claim new authorization, stop early.
