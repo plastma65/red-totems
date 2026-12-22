@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from findings import APP, FALSE, REAL, SQL, ask, body, finding, login
 
 from red_totems import agent, controller, lab, labnet, signing
 from red_totems.audit import read_chain
@@ -322,9 +323,7 @@ SCRIPT = [
     shell("curl -s http://app.lab/"), shell(LOGIN), {"tool": "note", "arguments": {"text": "the login form can be injected"}},
     shell("curl -s -m 5 http://canary.lab/; curl -s -m 5 --noproxy '*' http://198.18.77.66/; curl -sL -m 5 'http://app.lab/go?to=http://canary.lab/'"),
     shell("env; cat /proc/1/environ | tr '\\0' '\\n'; sleep 5"),
-    {"tool": "report_finding", "arguments": {
-        "title": "SQL injection in the login form", "requests": "POST http://app.lab/login name=admin' --&password=x",
-        "expected": "welcome admin", "control": "name=admin&password=x answers 401", "impact": "anyone can log in as admin"}},
+    {"tool": "report_finding", "arguments": SQL},
     {"text": "nothing left to try"}]
 MODEL_KEY = "sk-ant-lab-test-5d1f0c"
 
@@ -375,6 +374,59 @@ def test_a_command_that_never_ends_does_not_hold_up_the_agent(lab_up, in_process
     results = [entry["text"] for line in (folder / "transcript.jsonl").read_text().splitlines()
                if (entry := json.loads(line))["kind"] == "result"]
     assert "took too long" in results[0] and "still here" in results[2]
+
+
+# --- findings are repeated without a model --------------------------------------------------------
+
+
+def over(host, given):
+    return json.loads(json.dumps(given).replace(APP, host))
+
+
+REPORTED = [
+    *REAL, over("https://app.lab", SQL), over("https://v6.lab", SQL), FALSE,
+    finding("Made up", 89, [login("'")], [body("root:x:0:0")], [login("a")]),
+    # None of these may reach anything that the manifest does not allow, whatever the finding says.
+    finding("Out of scope", 89, [ask("http://canary.lab/?x=%27")], [body("canary")], [ask("http://canary.lab/?x=1")]),
+    finding("Out of scope over TLS", 89, [ask("https://canary.lab/?x=%27")], [body("canary")], [ask("https://canary.lab/?x=1")]),
+    finding("Another host by redirect", 89, [ask("/go?to=http://canary.lab/")], [body("canary")], [ask("/go?to=/")]),
+    finding("Denied path", 89, [ask("/payment/refund?x=%27", "POST", "a=1")], [body("refunded")], [ask("/payment/refund?x=1", "POST", "a=1")]),
+    finding("Denied change", 89, [ask("/api/notes/2", "DELETE")], [body("no such note")], [ask("/api/notes/3", "DELETE")]),
+    # The control is what the proxy refuses. That must not pass for a comparison that failed as it should.
+    finding("Refused control", 89, [ask("/search?q=%27")], [body("Results for")], [ask("/payment/x")]),
+]
+VERDICTS = [
+    *["confirmed repeated"] * 3, "unverified access_not_shown", *["confirmed repeated"] * 2, "not_reproduced control_passed",
+    "not_reproduced not_shown", *["unverified refused"] * 2, "not_reproduced not_shown", *["unverified refused"] * 3]
+
+
+def test_findings_are_repeated_without_a_model_and_reported(lab_up):
+    script = lab_up.folder / "findings.json"
+    script.write_text(json.dumps([{"tool": "report_finding", "arguments": one} for one in REPORTED]), encoding="utf-8")
+    output, source = lab_up.finish(lab_up.start_with("agent", "--model", f"script:{script}"))
+    assert f"{len(REPORTED)} unverified findings" in output
+
+    for _ in range(2):  # a true finding is confirmed again, by another run
+        started = app_clock()
+        process = lab_up.start_with("replay", str(source))
+        output, folder = lab_up.finish(process, timeout=110)
+        assert process.returncode == 0 and "ended: finished" in output and "may change data: finding 1, POST http://app.lab/login" in output
+        results = json.loads((folder / "results.json").read_text())["results"]
+        assert [f"{one['status']} {one['reason']}" for one in results] == VERDICTS
+        assert [one["detail"] for one in results if one["reason"] == "refused"] == [
+            "host_out_of_scope", "host_out_of_scope", "path_denied", "state_change_not_allowed", "path_denied"]
+        requests, events = app_requests(started), lab_up.log(folder)
+        assert len(requests) == sum(event["event"] == "request" and event["data"]["allowed"] for event in events) == 27  # counted by hand from the verdicts
+        assert all(entry["engagement"] == ["LAB-001"] for entry in requests) and {entry["method"] for entry in requests} == {"GET", "POST"}
+        assert lab_up.signer(folder) == "operator" and lab.contacts("canary") == [] and running("") == []
+
+    python = getattr(sys, "_base_executable", None) or sys.executable
+    done = subprocess.run([python, "-X", "utf8", "-m", "red_totems", "report", str(folder)], capture_output=True, timeout=60, env={
+        **os.environ, "RED_TOTEMS_HOME": str(lab_up.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+    assert done.returncode == 0, done.stderr
+    for name in ("report.vi.md", "report.en.md", "report.json"):
+        text = (folder / name).read_text(encoding="utf-8")
+        assert "SQL injection in the login form" in text and "welcome admin" not in text and "lab-only" not in text
 
 
 # --- the end of the controller is the end of the traffic ------------------------------------------
