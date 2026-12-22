@@ -8,7 +8,10 @@ build-backend = "hatchling.build"
 name = "harness"
 dynamic = ["version"]
 requires-python = ">=3.11"
-dependencies = []
+dependencies = [
+    "cryptography>=45",
+    "tzdata",  # Windows and slim containers have no time zone data of their own
+]
 description = "Authorized web application pentests by an AI agent, with scope enforced outside the model"
 readme = "README.md"
 license = "AGPL-3.0-only"
@@ -16,7 +19,7 @@ license = "AGPL-3.0-only"
 classifiers = ["Private :: Do Not Upload"]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10"]
+test = ["pytest>=8,<10", "hypothesis>=6"]
 
 [project.scripts]
 harness = "harness.cli:main"

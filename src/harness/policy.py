@@ -1,0 +1,315 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (c) 2026 Tuan Anh Tran
+"""Decides whether one HTTP request is inside the engagement. Standard library only.
+
+`decide()` has no side effects and never raises: a request it cannot judge is refused.
+"""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from enum import StrEnum
+from itertools import product
+from urllib.parse import unquote_to_bytes
+from zoneinfo import ZoneInfo
+
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS", "POST"})
+CHANGE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
+
+MAX_PATH = 8192
+MAX_DECODINGS = 6
+
+Address = ipaddress.IPv4Address | ipaddress.IPv6Address
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def _networks(*texts: str) -> tuple[Network, ...]:
+    return tuple(ipaddress.ip_network(text) for text in texts)
+
+
+LOOPBACK_V6 = ipaddress.ip_address("::1")
+
+# Not reachable whatever the manifest says: cloud metadata services, link-local, multicast, "this
+# network", and IPv6 ranges that carry an IPv4 address inside, which would hide the real destination.
+NEVER = _networks(
+    "0.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32", "224.0.0.0/4", "240.0.0.0/4",
+    "::/96", "fe80::/10", "fec0::/10", "ff00::/8", "fd00:ec2::254/128",
+    "2001::/32", "2002::/16", "64:ff9b::/96", "64:ff9b:1::/48",
+)
+# Reachable only when the manifest lists them.
+INTERNAL = _networks(
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10", "127.0.0.0/8", "198.18.0.0/15",
+    "192.0.2.0/24", "198.51.100.0/24", "203.0.113.0/24",
+    "::1/128", "fc00::/7", "2001:db8::/32",
+)
+
+
+class Reason(StrEnum):
+    ALLOWED = "allowed"
+    NOT_YET_VALID = "not_yet_valid"
+    EXPIRED = "expired"
+    OUTSIDE_WINDOW = "outside_window"
+    HOST = "host_out_of_scope"
+    PORT = "port_out_of_scope"
+    ADDRESS = "address_out_of_scope"
+    METHOD = "method_not_allowed"
+    STATE_CHANGE = "state_change_not_allowed"
+    PATH_UNCLEAR = "path_unclear"
+    PATH_DENIED = "path_denied"
+    CHECK_FAILED = "check_failed"
+
+
+@dataclass(frozen=True)
+class Window:
+    """A weekly period in local time. Days count from Monday = 0, times in minutes after midnight."""
+
+    tz: str
+    days: frozenset[int]
+    start: int
+    end: int
+
+
+@dataclass(frozen=True)
+class Target:
+    host: str
+    ports: frozenset[int]
+    addresses: tuple[Network, ...] = ()
+
+
+@dataclass(frozen=True)
+class StateChange:
+    host: str
+    methods: frozenset[str]
+    path: str
+
+
+@dataclass(frozen=True)
+class Policy:
+    valid_from: datetime
+    valid_until: datetime
+    windows: tuple[Window, ...]
+    targets: tuple[Target, ...]
+    deny_paths: tuple[str, ...] = ()
+    state_changes: tuple[StateChange, ...] = ()
+
+
+@dataclass(frozen=True)
+class Request:
+    """`address` is the address the proxy is about to connect to, not one it looked up earlier.
+
+    `overrides` holds methods named by headers such as X-HTTP-Method-Override: a server may obey
+    those instead of the method on the request line, so each of them has to be allowed as well.
+    """
+
+    host: str
+    address: str
+    port: int
+    method: str
+    path: str
+    overrides: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Decision:
+    allowed: bool
+    reason: Reason
+    detail: str = ""
+
+
+def decide(policy: Policy, request: Request, now: datetime) -> Decision:
+    try:
+        refusal = (check_time(policy, now) or _check_destination(policy, request)
+                   or _check_method_and_path(policy, request))
+    except Exception as error:  # a check that cannot run is a refusal
+        return Decision(False, Reason.CHECK_FAILED, type(error).__name__)
+    return refusal or Decision(True, Reason.ALLOWED)
+
+
+# --- time ---------------------------------------------------------------------------------------
+
+
+def check_validity(policy: Policy, now: datetime) -> Decision | None:
+    if now.tzinfo is None:
+        raise ValueError("the current time needs a time zone")
+    if now < policy.valid_from:
+        return Decision(False, Reason.NOT_YET_VALID, f"starts {policy.valid_from.isoformat()}")
+    if now >= policy.valid_until:
+        return Decision(False, Reason.EXPIRED, f"ended {policy.valid_until.isoformat()}")
+    return None
+
+
+def check_time(policy: Policy, now: datetime) -> Decision | None:
+    refusal = check_validity(policy, now)
+    if refusal or not policy.windows:
+        return refusal
+    for window in policy.windows:
+        local = now.astimezone(timezone.utc).astimezone(ZoneInfo(window.tz))
+        if local.weekday() in window.days and window.start <= local.hour * 60 + local.minute < window.end:
+            return None
+    return Decision(False, Reason.OUTSIDE_WINDOW)
+
+
+# --- destination --------------------------------------------------------------------------------
+
+
+def _check_destination(policy: Policy, request: Request) -> Decision | None:
+    host = request.host.lower().removesuffix(".")
+    targets = [target for target in policy.targets if target.host == host]
+    if not targets:
+        return Decision(False, Reason.HOST, host[:253])
+    targets = [target for target in targets if request.port in target.ports]
+    if not targets:
+        return Decision(False, Reason.PORT, str(request.port))
+    address = ipaddress.ip_address(request.address)
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
+        address = address.ipv4_mapped
+    if not any(address_allowed(address, target) for target in targets):
+        return Decision(False, Reason.ADDRESS, str(address))
+    return None
+
+
+def _inside(address: Address, networks: tuple[Network, ...]) -> bool:
+    return any(address.version == network.version and address in network for network in networks)
+
+
+def address_allowed(address: Address, target: Target) -> bool:
+    if address != LOOPBACK_V6 and _inside(address, NEVER):
+        return False
+    try:
+        if ipaddress.ip_address(target.host) != address:
+            return False
+    except ValueError:
+        pass  # the host is a name
+    if _inside(address, INTERNAL):
+        # Only an entry that names internal space counts. A wide one such as 0.0.0.0/0 does not.
+        return _inside(address, tuple(network for network in target.addresses if is_internal(network)))
+    return address.is_global and (not target.addresses or _inside(address, target.addresses))
+
+
+def is_internal(network: Network) -> bool:
+    return any(network.version == block.version and network.subnet_of(block) for block in INTERNAL)  # type: ignore[arg-type]
+
+
+# --- method and path ----------------------------------------------------------------------------
+
+
+def _check_method_and_path(policy: Policy, request: Request) -> Decision | None:
+    methods = (request.method, *request.overrides)
+    for method in methods:
+        if method not in READ_METHODS | CHANGE_METHODS:
+            return Decision(False, Reason.METHOD, method[:32])
+    readings = path_readings(request.path)
+    if readings is None:
+        return Decision(False, Reason.PATH_UNCLEAR)
+    for pattern in policy.deny_paths:
+        if any(denies(pattern, reading) for reading in readings):
+            return Decision(False, Reason.PATH_DENIED, pattern)
+    host = request.host.lower().removesuffix(".")
+    for method in methods:
+        if method in CHANGE_METHODS and not any(
+            change.host == host and method in change.methods
+            and all(matches(_plain(change.path), reading) for reading in readings)
+            for change in policy.state_changes
+        ):
+            return Decision(False, Reason.STATE_CHANGE, method)
+    return None
+
+
+def fold(text: str) -> str:
+    """One spelling for text that servers may treat as equal: letter case and compatibility forms."""
+    return unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", text).casefold())
+
+
+def path_readings(path: str) -> frozenset[str] | None:
+    """Every way a server might read this path, or None when it should not be sent at all.
+
+    Servers disagree on how often to decode, what a backslash or `;` means and when to resolve `..`.
+    A deny rule applies when any reading matches; a permission applies only when all of them do.
+    """
+    text = path.split("?", 1)[0]
+    if not text.startswith("/") or len(text) > MAX_PATH:
+        return None
+    readings: set[str] = set()
+    for _ in range(MAX_DECODINGS + 1):
+        text = fold(text)
+        if any(ord(character) < 32 or ord(character) == 127 for character in text):
+            return None
+        readings.update(_spellings(text))
+        try:
+            decoded = fold(_decode_once(text))
+        except UnicodeError:
+            return None
+        if decoded == text:
+            return frozenset(readings)
+        text = decoded
+    return None
+
+
+def _decode_once(text: str) -> str:
+    text = re.sub(r"%u([0-9a-f]{4})", lambda match: chr(int(match[1], 16)), text)
+    return unquote_to_bytes(text).decode("utf-8")
+
+
+def _spellings(text: str) -> set[str]:
+    found = set()
+    text = text.replace("\\", "/")
+    for cut, bare, trimmed, order in product((False, True), (False, True), (False, True), range(3)):
+        reading = re.split(r"[?#]", text, maxsplit=1)[0] if cut else text
+        segments = reading.split("/")
+        if bare:  # some servers drop ";name=value" from each segment
+            segments = [segment.split(";", 1)[0] for segment in segments]
+        if trimmed:  # Windows ignores dots and spaces at the end of a name
+            segments = [_trim(segment) for segment in segments]
+        if order == 1:
+            segments = _resolve(segments)
+        elif order == 2:
+            segments = _resolve([segment for segment in segments if segment])
+        found.add("/" + "/".join(segment for segment in segments if segment))
+    return found
+
+
+def _trim(segment: str) -> str:
+    segment = segment.rstrip(" ")
+    return segment if segment in (".", "..") else segment.rstrip(". ") or segment
+
+
+def _resolve(segments: list[str]) -> list[str]:
+    kept: list[str] = []
+    for segment in segments:
+        if segment == "..":
+            del kept[-1:]
+        elif segment != ".":
+            kept.append(segment)
+    return kept
+
+
+def _plain(pattern: str) -> str:
+    """The rule in the form readings have: folded, and without a slash at the end."""
+    return fold(pattern).rstrip("/") or "/"
+
+
+def denies(pattern: str, reading: str) -> bool:
+    """`/a/*` denies `/a` too: the folder itself usually lists or acts on what is in it."""
+    pattern = _plain(pattern)
+    return matches(pattern, reading) or (pattern.endswith("/*") and matches(pattern[:-2] or "/", reading))
+
+
+def matches(pattern: str, text: str) -> bool:
+    """`*` stands for any characters, `/` included. Takes linear time, unlike a regular expression."""
+    first, *rest = pattern.split("*")
+    if not rest:
+        return text == pattern
+    *middle, last = rest
+    if not text.startswith(first) or not text.endswith(last) or len(text) < len(first) + len(last):
+        return False
+    position, end = len(first), len(text) - len(last)
+    for part in middle:
+        found = text.find(part, position, end)
+        if found < 0:
+            return False
+        position = found + len(part)
+    return True

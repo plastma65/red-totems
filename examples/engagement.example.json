@@ -1,0 +1,34 @@
+{
+  "schema": "engagement/1",
+  "id": "ENG-2027-001",
+  "client": {
+    "name": "Công ty TNHH Ví Dụ",
+    "contract": "HĐ-12/2027",
+    "roe_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "approver": {
+    "name": "Nguyễn Văn A",
+    "title": "CISO",
+    "key_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "operator": {"name": "Tuan Anh Tran"},
+  "valid": {
+    "from": "2027-01-10T01:00:00Z",
+    "until": "2027-01-20T11:00:00Z",
+    "windows": [
+      {"tz": "Asia/Ho_Chi_Minh", "days": ["mon", "tue", "wed", "thu", "fri"], "from": "09:00", "to": "17:00"}
+    ]
+  },
+  "scope": {
+    "allow": [
+      {"host": "staging.example.vn", "ports": [443], "addresses": ["203.0.113.0/28"]}
+    ],
+    "deny_paths": ["/payment/*", "/admin/delete-*"],
+    "state_changes": [
+      {"host": "staging.example.vn", "methods": ["PUT", "PATCH"], "path": "/api/notes/*"}
+    ]
+  },
+  "limits": {"requests_per_second": 3, "minutes": 120, "usd": 20},
+  "data": {"models": ["self-hosted"], "retention_days": 90},
+  "emergency": [{"name": "Trần Thị B", "phone": "+84 000 000 000"}]
+}

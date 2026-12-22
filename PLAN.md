@@ -41,7 +41,8 @@ công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
 
 | Module | Responsibility | Depends on |
 |---|---|---|
-| `manifest` | parse, validate and verify the signed engagement manifest | `cryptography` |
+| `manifest` | parse and validate the engagement manifest | standard library only |
+| `signing` | keys, trust list, manifest signatures, audit seals | `cryptography` |
 | `policy` | `decide(request, now) -> Decision`; pure functions | standard library only |
 | `audit` | hash-chained log and its verifier | standard library only |
 | `lease` | the file that keeps traffic allowed; kill and expiry stop renewing it | standard library only |
@@ -97,8 +98,12 @@ kèm chứng minh quyền kiểm soát tên miền.
 
 - `engagement.json.sig` holds an Ed25519 signature over `"engagement/1\n"` followed by the file's bytes.
 - Unknown fields are errors: a misspelt limit must not be ignored.
-- Hosts are exact names. There are no wildcards in v0.1.
-- Private and loopback addresses are refused unless listed in `addresses`.
+- Hosts are exact names or addresses. There are no wildcards in v0.1.
+- With `addresses`, only those ranges are reachable. Private and loopback addresses need an entry that names a private
+  range; a wide one such as `0.0.0.0/0` does not count. Link-local and cloud metadata addresses are always refused.
+- `/payment/*` also denies `/payment`. A rule without `*` covers only that exact path.
+- A deny rule applies if any plausible reading of a disguised path matches it; a `state_changes` rule applies only if
+  every reading does. Paths with control characters, invalid UTF-8 or too many layers of encoding are refused.
 - `GET`, `HEAD`, `OPTIONS` and `POST` are allowed in scope. `PUT`, `PATCH` and `DELETE` need a `state_changes` entry.
 - Test-account passwords are never in the manifest.
 
@@ -127,7 +132,7 @@ Test cần Docker được đánh dấu `docker` và chỉ chạy với lab.
 Python package, CLI entry point, tests, CI, project rules.
 - **Done when:** a fresh clone installs, `harness --version` works and CI commands pass.
 
-### M1. Manifest, policy, audit
+### M1. Manifest, policy, audit (done)
 - `harness keygen | sign | trust add | verify`, `policy.decide()`, `harness audit verify <run>`.
 - `decide()` covers host, address, port, method, path, validity, weekly windows. Paths are normalized before matching:
   percent-encoding, dot segments, repeated slashes, backslashes, case.
@@ -140,6 +145,9 @@ Python package, CLI entry point, tests, CI, project rules.
 - Start with a spike on D1: confirm that `mitmproxy` can pin the checked address while keeping the host name for TLS.
   If it cannot, stop and revisit D1 before building further.
 - Every request carries `X-Pentest-Engagement: <id>`, set by the proxy.
+- The proxy passes methods named by `X-HTTP-Method-Override`, `X-HTTP-Method` and `X-Method-Override` to `decide()` as
+  `overrides`. A `_method` field in a form or query is not covered; document it with the other limits of `POST`.
+- The run ends by sealing the audit log with the operator's key and printing the final hash to send to the client.
 - **Done when:** from inside the sandbox, direct IP, DNS, UDP, IPv6, a rebinding name and a redirect to the canary all
   fail, with 0 canary hits; stopping, pausing or killing the controller stops traffic within 6 s; an unwritable audit
   log stops the run.

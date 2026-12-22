@@ -1,16 +1,173 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2026 Tuan Anh Tran
-"""The `harness` command."""
+"""The `harness` command. Exit codes: 0 fine, 1 refused, 2 wrong usage, 3 an intact log that was never sealed."""
+
+from __future__ import annotations
 
 import argparse
+import getpass
+import os
+import sys
 from collections.abc import Sequence
+from datetime import datetime, timezone
+from pathlib import Path
 
-from harness import __version__
+from harness import __version__, audit, signing
+from harness.errors import Refused
+from harness.manifest import DAYS, parse
+from harness.policy import Policy, check_time
+
+
+def trust_store() -> signing.TrustStore:
+    home = os.environ.get("HARNESS_HOME")
+    return signing.TrustStore((Path(home) if home else Path.home() / ".harness") / "trust")
+
+
+def keygen(options: argparse.Namespace) -> int:
+    passphrase = getpass.getpass("Passphrase for the new key: ")
+    if getpass.getpass("Again: ") != passphrase:
+        raise Refused("passphrase_mismatch", "the two passphrases differ")
+    if not passphrase:
+        print("warning: no passphrase, so anyone who can read the .key file can sign with it", file=sys.stderr)
+    fingerprint = signing.generate(options.name, passphrase)
+    print(f"private key  {options.name}.key  (keep it secret)\npublic key   {options.name}.pub\nfingerprint  {fingerprint}")
+    return 0
+
+
+def sign(options: argparse.Namespace) -> int:
+    data = signing.read_manifest(options.manifest)
+    manifest = parse(data)
+    print(f"you are about to authorize: {manifest.id}")
+    _show([("client", f"{manifest.client} ({manifest.contract})"), ("operator", manifest.operator), *_describe(manifest.policy)])
+    if input("Type the engagement id to sign it: ").strip() != manifest.id:
+        raise Refused("not_confirmed", "nothing was signed")
+    passphrase = getpass.getpass("Passphrase: ") if signing.is_encrypted(options.key) else ""
+    print(f"signed: {signing.sign_manifest(options.manifest, data, signing.load_private(options.key, passphrase))}")
+    return 0
+
+
+def verify(options: argparse.Namespace) -> int:
+    now = datetime.now(timezone.utc)
+    engagement = signing.verify_manifest(options.manifest, trust_store(), now)
+    manifest = engagement.manifest
+    print(f"valid: {manifest.id}")
+    _show([
+        ("client", f"{manifest.client} ({manifest.contract})"),
+        ("approver", f"{manifest.approver}, {manifest.approver_title}"),
+        ("signed with", f"{engagement.signer.name}, {engagement.signer.id}"),
+        ("operator", manifest.operator),
+        ("manifest", f"sha256:{engagement.sha256}"),
+        *_describe(manifest.policy),
+        ("allowed now", "no, outside the weekly windows" if check_time(manifest.policy, now) else "yes"),
+    ])
+    return 0
+
+
+def _show(lines: list[tuple[str, str]]) -> None:
+    for label, value in lines:
+        print(f"  {label:<12} {value}")
+
+
+def _describe(policy: Policy) -> list[tuple[str, str]]:
+    lines = [("period", f"{policy.valid_from:%Y-%m-%d %H:%M} to {policy.valid_until:%Y-%m-%d %H:%M} UTC")]
+    for window in policy.windows:
+        days = " ".join(DAYS[day] for day in sorted(window.days))
+        lines.append(("window", f"{days} {window.start // 60:02}:{window.start % 60:02}-"
+                                f"{window.end // 60:02}:{window.end % 60:02} {window.tz}"))
+    for target in policy.targets:
+        ports = ", ".join(map(str, sorted(target.ports)))
+        only = f" at {', '.join(map(str, target.addresses))}" if target.addresses else ""
+        lines.append(("target", f"{target.host} port {ports}{only}"))
+    lines += [("denied", path) for path in policy.deny_paths]
+    lines += [("may change", f"{' '.join(sorted(change.methods))} {change.host}{change.path}") for change in policy.state_changes]
+    return lines
+
+
+def trust_add(options: argparse.Namespace) -> int:
+    trust_store().add(signing.load_public(options.key), options.name, options.fingerprint)
+    print(f"trusted: {options.name}, {options.fingerprint}")
+    return 0
+
+
+def trust_list(options: argparse.Namespace) -> int:
+    for trusted in trust_store().all():
+        print(f"{trusted.id}  {trusted.name}")
+    return 0
+
+
+def trust_remove(options: argparse.Namespace) -> int:
+    trust_store().remove(options.fingerprint)
+    print(f"no longer trusted: {options.fingerprint}")
+    return 0
+
+
+def audit_verify(options: argparse.Namespace) -> int:
+    chain = audit.read_chain(options.run)
+    if options.head and options.head != chain.head:
+        raise Refused("audit_broken", f"the final hash is {chain.head}, not the one given")
+    signer = signing.verify_seal(options.run, chain, trust_store())
+    print(f"{chain.entries} entries, final hash {chain.head}")
+    if signer:
+        print(f"intact, sealed by {signer.name}, {signer.id}")
+    elif options.head:
+        print("intact, and the final hash is the one given")
+    else:
+        print("the chain is intact, but the log was never sealed: entries may be missing from the end")
+        return 3
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="harness", description="Authorized pentests with scope enforced outside the model.")
+    parser.add_argument("--version", action="version", version=f"harness {__version__}")
+    commands = parser.add_subparsers(title="commands", metavar="command")
+
+    command = commands.add_parser("keygen", help="make a signing key")
+    command.add_argument("name", type=Path, help="where to write it; .key and .pub are added")
+    command.set_defaults(run_command=keygen)
+
+    command = commands.add_parser("sign", help="sign a manifest as its approver")
+    command.add_argument("manifest", type=Path)
+    command.add_argument("--key", type=Path, required=True, help="the approver's .key file")
+    command.set_defaults(run_command=sign)
+
+    command = commands.add_parser("verify", help="check a manifest and show what it allows")
+    command.add_argument("manifest", type=Path)
+    command.set_defaults(run_command=verify)
+
+    trust = commands.add_parser("trust", help="manage the keys whose signatures count")
+    actions = trust.add_subparsers(required=True, metavar="action")
+    action = actions.add_parser("add", help="trust a key")
+    action.add_argument("key", type=Path, help="the .pub file")
+    action.add_argument("--name", required=True, help="who holds the key")
+    action.add_argument("--fingerprint", required=True, help="as the holder told you by phone or in person, not from the same email")
+    action.set_defaults(run_command=trust_add)
+    action = actions.add_parser("list", help="show trusted keys")
+    action.set_defaults(run_command=trust_list)
+    action = actions.add_parser("remove", help="stop trusting a key")
+    action.add_argument("fingerprint")
+    action.set_defaults(run_command=trust_remove)
+
+    log = commands.add_parser("audit", help="check a run's audit log")
+    actions = log.add_subparsers(required=True, metavar="action")
+    action = actions.add_parser("verify", help="find edits, deletions and missing entries")
+    action.add_argument("run", type=Path, help="the run's folder")
+    action.add_argument("--head", help="the final hash you were given when the run ended")
+    action.set_defaults(run_command=audit_verify)
+    return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="harness", description="Authorized pentests with scope enforced outside the model.")
-    parser.add_argument("--version", action="version", version=f"harness {__version__}")
-    parser.parse_args(argv)
-    parser.print_help()
-    return 0
+    for stream in (sys.stdout, sys.stderr):  # names may hold characters an old Windows code page lacks
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+    parser = build_parser()
+    options = parser.parse_args(argv)
+    if not hasattr(options, "run_command"):
+        parser.print_help()
+        return 0
+    try:
+        return options.run_command(options)
+    except Refused as refused:
+        print(f"refused: {refused}", file=sys.stderr)
+        return 1

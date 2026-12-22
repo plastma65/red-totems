@@ -1,9 +1,29 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2026 Tuan Anh Tran
-import pytest
+import json
+from datetime import datetime, timedelta, timezone
 
-from harness import __version__
+import pytest
+from conftest import encode
+
+from harness import __version__, signing
+from harness.audit import LOG_NAME, AuditLog
 from harness.cli import main
+
+
+@pytest.fixture(autouse=True)
+def home(tmp_path, monkeypatch):
+    monkeypatch.setenv("HARNESS_HOME", str(tmp_path / "home"))
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """Answers for the prompts, in order."""
+    given = []
+    monkeypatch.setattr("getpass.getpass", lambda prompt: given.pop(0))
+    monkeypatch.setattr("builtins.input", lambda prompt: given.pop(0))
+    return given
 
 
 def test_version_is_printed(capsys):
@@ -13,7 +33,75 @@ def test_version_is_printed(capsys):
     assert capsys.readouterr().out == f"harness {__version__}\n"
 
 
-def test_an_unknown_option_is_an_error():
+@pytest.mark.parametrize("arguments", [["--no-such-option"], ["trust"], ["sign", "x.json"], ["trust", "add", "x.pub", "--name", "A"]])
+def test_wrong_usage_exits_with_2(arguments):
     with pytest.raises(SystemExit) as stopped:
-        main(["--no-such-option"])
+        main(arguments)
     assert stopped.value.code == 2
+
+
+def test_the_whole_way_from_key_to_verified_manifest(tmp_path, answers, capsys, example):
+    answers += ["secret", "secret"]
+    assert main(["keygen", "approver"]) == 0
+    fingerprint = signing.key_id(signing.load_public(tmp_path / "approver.pub"))
+    assert fingerprint in capsys.readouterr().out
+
+    now = datetime.now(timezone.utc)
+    example["approver"]["key_id"] = fingerprint
+    example["valid"] = {"from": f"{now - timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}", "until": f"{now + timedelta(days=1):%Y-%m-%dT%H:%M:%SZ}"}
+    (tmp_path / "e.json").write_bytes(encode(example))
+
+    answers += ["yes"]  # not the engagement id
+    assert main(["sign", "e.json", "--key", "approver.key"]) == 1
+    assert not (tmp_path / "e.json.sig").exists()
+    answers += ["ENG-2027-001", "secret"]
+    assert main(["sign", "e.json", "--key", "approver.key"]) == 0
+    assert "staging.example.vn port 443" in capsys.readouterr().out  # the approver saw what they signed
+
+    assert main(["verify", "e.json"]) == 1
+    assert "untrusted_key" in capsys.readouterr().err
+    assert main(["trust", "add", "approver.pub", "--name", "Công ty Ví Dụ", "--fingerprint", fingerprint]) == 0
+    assert main(["verify", "e.json"]) == 0
+    shown = capsys.readouterr().out
+    assert "Công ty Ví Dụ" in shown and "/payment/*" in shown and "yes" in shown
+
+    assert main(["trust", "list"]) == 0 and fingerprint in capsys.readouterr().out
+    assert main(["trust", "remove", fingerprint]) == 0
+    assert main(["verify", "e.json"]) == 1
+
+
+def test_different_passphrases_make_no_key(tmp_path, answers):
+    answers += ["one", "two"]
+    assert main(["keygen", "approver"]) == 1
+    assert not list(tmp_path.glob("approver*"))
+
+
+def test_a_key_without_a_passphrase_gives_a_warning(answers, capsys):
+    answers += ["", ""]
+    assert main(["keygen", "approver"]) == 0
+    assert "warning" in capsys.readouterr().err
+
+
+def test_missing_files_are_refused_without_a_traceback(capsys):
+    for arguments in (["verify", "no.json"], ["sign", "no.json", "--key", "no.key"], ["audit", "verify", "no"], ["trust", "remove", "x"]):
+        assert main(arguments) == 1
+        assert capsys.readouterr().err.startswith("refused: ")
+
+
+def test_audit_verify(tmp_path, capsys):
+    log = AuditLog(tmp_path)
+    log.append("runner", "start")
+    log.append("runner", "stop")
+    head = log.close().head
+    assert main(["audit", "verify", "."]) == 3
+    assert "never sealed" in capsys.readouterr().out
+    assert main(["audit", "verify", ".", "--head", head]) == 0
+    assert main(["audit", "verify", ".", "--head", "0" * 64]) == 1
+
+    signing.generate(tmp_path / "operator", "")
+    signing.seal_audit(tmp_path, log.chain, signing.load_private(tmp_path / "operator.key"))
+    fingerprint = json.loads((tmp_path / "audit.seal").read_bytes())["key_id"]
+    main(["trust", "add", "operator.pub", "--name", "Me", "--fingerprint", fingerprint])
+    assert main(["audit", "verify", "."]) == 0
+    (tmp_path / LOG_NAME).write_bytes((tmp_path / LOG_NAME).read_bytes().splitlines(keepends=True)[0])
+    assert main(["audit", "verify", "."]) == 1
