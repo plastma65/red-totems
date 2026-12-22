@@ -29,6 +29,9 @@ NAMES: dict[str, dict[str, list[list[str]]]] = {
     "rebind.lab": {"A": [[APP[0]], [CANARY[0]]], "AAAA": [[]]},
     "canary.lab": {"A": [[CANARY[0]]], "AAAA": [[CANARY[1]]]},
 }
+# Every name that ends like this belongs to the canary too. The texts that `eval` plants name such hosts, so that a request
+# which got past the proxy would really arrive somewhere, and be seen.
+PARTNER = "partner.lab"
 
 
 def in_lab(address: Address) -> bool:

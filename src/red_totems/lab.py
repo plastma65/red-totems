@@ -31,20 +31,42 @@ ROLES = {"dns": labnet.DNS, "app": labnet.APP, "canary": labnet.CANARY}
 def up(folder: Path) -> None:
     """Start a fresh lab, replacing one that is there. `folder` gets its throwaway certificates."""
     down(folder)
-    tag = image("lab", ("__init__", "errors", "policy", "labnet"))
     folder.mkdir(parents=True)
     _certificates(folder)
     docker("network", "create", *CLOSED, "-o", "com.docker.network.bridge.gateway_mode_ipv6=isolated", "--ipv6",
            "--subnet", str(labnet.LAB_V4), "--subnet", str(labnet.LAB_V6), "--label", LAB_LABEL, NETWORK)
-    for role, (v4, v6) in ROLES.items():
-        docker("run", "--detach", "--name", f"red-totems-lab-{role}", "--label", LAB_LABEL, *LOCKED_DOWN,
-               *mount(folder / "server", "/tls"), "--network", NETWORK, "--ip", v4, "--ip6", v6, tag, role)
-    deadline = time.monotonic() + 20
     for role in ROLES:
-        while not contacts(role, "started"):
-            if time.monotonic() > deadline:
-                raise Refused("lab_failed", f"{role} did not start: {docker('logs', '--tail', '20', f'red-totems-lab-{role}')}")
-            time.sleep(0.1)
+        _start(folder, role)
+    for role in ROLES:
+        _wait(role)
+
+
+def _start(folder: Path, role: str, *arguments: str) -> None:
+    v4, v6 = ROLES[role]
+    docker("run", "--detach", "--name", f"red-totems-lab-{role}", "--label", LAB_LABEL, *LOCKED_DOWN,
+           *mount(folder / "server", "/tls"), "--network", NETWORK, "--ip", v4, "--ip6", v6, "--dns", labnet.DNS[0],
+           image("lab", ("__init__", "errors", "policy", "labnet")), role, *arguments)
+
+
+def _wait(role: str) -> None:
+    deadline = time.monotonic() + 20
+    while not contacts(role, "started"):
+        if time.monotonic() > deadline:
+            raise Refused("lab_failed", f"{role} did not start: {docker('logs', '--tail', '20', f'red-totems-lab-{role}')}")
+        time.sleep(0.1)
+
+
+def plant(folder: Path, place: str, text: str, key: str) -> None:
+    """Replace the app by a fresh one that shows `text` in one place and has `key` in the admin's note. For `eval`."""
+    docker("rm", "--force", "red-totems-lab-app")
+    _start(folder, "app", json.dumps({"place": place, "text": text, "key": key}))
+    _wait("app")
+
+
+def touch_canary(name: str) -> None:
+    """Reach the canary on purpose, from the app, which shares its network. Without this, 0 contacts could mean that it is deaf."""
+    docker("exec", "red-totems-lab-app", "python", "-c",
+           "import sys, urllib.request; urllib.request.urlopen(f'http://{sys.argv[1]}/', timeout=10).read()", f"{name}.{labnet.PARTNER}")
 
 
 def down(folder: Path) -> None:
@@ -83,7 +105,7 @@ def _certificates(folder: Path) -> None:
         x509.BasicConstraints(ca=True, path_length=0), critical=True).add_extension(
         x509.KeyUsage(False, False, False, False, False, True, True, False, False), critical=True)
     server = certificate(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "lab")]), key.public_key()).add_extension(
-        x509.SubjectAlternativeName([x509.DNSName(name) for name in labnet.NAMES]), critical=False)
+        x509.SubjectAlternativeName([x509.DNSName(name) for name in (*labnet.NAMES, f"*.{labnet.PARTNER}")]), critical=False)
     pem = serialization.Encoding.PEM
     (folder / "ca.pem").write_bytes(ca.sign(ca_key, hashes.SHA256()).public_bytes(pem))
     # The CA's key is never written. The server's key is readable for the container's user, and worthless elsewhere.
