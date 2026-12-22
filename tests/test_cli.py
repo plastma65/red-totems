@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Tuan Anh Tran
 import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from conftest import encode
@@ -105,3 +106,21 @@ def test_audit_verify(tmp_path, capsys):
     assert main(["audit", "verify", "."]) == 0
     (tmp_path / LOG_NAME).write_bytes((tmp_path / LOG_NAME).read_bytes().splitlines(keepends=True)[0])
     assert main(["audit", "verify", "."]) == 1
+
+
+@pytest.mark.parametrize("wanted, reason", [("claude-api", "model_not_allowed"), ("claude-code", "model_not_allowed"),
+                                            ("something", "unknown_model"), ("script:no.json", "script_unreadable")])
+def test_an_agent_whose_model_is_refused_starts_nothing(tmp_path, capsys, monkeypatch, wanted, reason):
+    content = json.loads((Path(__file__).parents[1] / "examples" / "lab.example.json").read_text(encoding="utf-8"))
+    fingerprint = signing.generate(tmp_path / "k", "")
+    assert main(["trust", "add", "k.pub", "--name", "K", "--fingerprint", fingerprint]) == 0
+    now = datetime.now(timezone.utc)
+    content["approver"]["key_id"] = fingerprint
+    content["valid"] = {"from": f"{now - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}", "until": f"{now + timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}"}
+    data = encode(content)
+    Path("lab.json").write_bytes(data)
+    signing.sign_manifest(Path("lab.json"), data, signing.load_private(tmp_path / "k.key"))
+    monkeypatch.setattr("subprocess.Popen", None)
+    monkeypatch.setattr("subprocess.run", None)
+    assert main(["agent", "lab.json", "--model", wanted, "--key", "k.key"]) == 1
+    assert reason in capsys.readouterr().err and not Path("runs").exists()

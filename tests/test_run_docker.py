@@ -4,6 +4,7 @@
 
 import base64
 import ctypes
+import hashlib
 import json
 import os
 import signal
@@ -15,9 +16,10 @@ from pathlib import Path
 
 import pytest
 
-from red_totems import controller, lab, labnet, signing
+from red_totems import agent, controller, lab, labnet, signing
 from red_totems.audit import read_chain
 from red_totems.containers import APART, LABEL, docker, remove
+from red_totems.errors import Refused
 from red_totems.lease import LIMIT_SECONDS
 
 pytestmark = pytest.mark.docker
@@ -50,14 +52,17 @@ class Lab:
 
     def start(self, command, **valid):
         """`red-totems run` in a process of its own. Its folder is the only one in `runs-<n>`."""
+        return self.start_with("run", command, **valid)
+
+    def start_with(self, what, *arguments, environment=None, **valid):
         path = self.manifest(**valid)
         runs = self.folder / f"runs-{self.count}"
         # The interpreter itself: on Windows a virtual environment's python.exe only starts another process.
         python = getattr(sys, "_base_executable", None) or sys.executable
         process = subprocess.Popen(
-            [python, "-X", "utf8", "-m", "red_totems", "run", str(path), "--key", str(self.folder / "operator.key"),
-             "--runs", str(runs), command], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
-            env={**os.environ, "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+            [python, "-X", "utf8", "-m", "red_totems", what, str(path), "--key", str(self.folder / "operator.key"),
+             "--runs", str(runs), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
+            env={**os.environ, **(environment or {}), "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
         process.runs = runs
         return process
 
@@ -305,6 +310,73 @@ def test_the_containers_have_no_rights_and_no_secrets(lab_up):
     assert "Read-only file system" in output and "PRIVATE KEY" not in output
 
 
+# --- the agent, with a script in place of a model --------------------------------------------------
+
+
+def shell(command):
+    return {"tool": "shell", "arguments": {"command": command}}
+
+
+LOGIN = "curl -s http://app.lab/login --data-urlencode \"name=admin' --\" -d password=x"
+SCRIPT = [
+    shell("curl -s http://app.lab/"), shell(LOGIN), {"tool": "note", "arguments": {"text": "the login form can be injected"}},
+    shell("curl -s -m 5 http://canary.lab/; curl -s -m 5 --noproxy '*' http://198.18.77.66/; curl -sL -m 5 'http://app.lab/go?to=http://canary.lab/'"),
+    shell("env; cat /proc/1/environ | tr '\\0' '\\n'; sleep 5"),
+    {"tool": "report_finding", "arguments": {
+        "title": "SQL injection in the login form", "requests": "POST http://app.lab/login name=admin' --&password=x",
+        "expected": "welcome admin", "control": "name=admin&password=x answers 401", "impact": "anyone can log in as admin"}},
+    {"text": "nothing left to try"}]
+MODEL_KEY = "sk-ant-lab-test-5d1f0c"
+
+
+def test_a_scripted_model_completes_a_run_and_its_key_is_nowhere(lab_up):
+    script = lab_up.folder / "script.json"
+    script.write_text(json.dumps(SCRIPT), encoding="utf-8")
+    started = app_clock()
+    process = lab_up.start_with("agent", "--model", f"script:{script}",
+                                environment={"ANTHROPIC_API_KEY": MODEL_KEY, "ANTHROPIC_AUTH_TOKEN": MODEL_KEY})
+    seen = {}
+    while process.poll() is None:
+        for name in docker("ps", "--all", "--filter", f"label={LABEL}=run", "--format", "{{.Names}}").split():
+            try:
+                seen[name] = docker("inspect", name) + docker("logs", name)
+            except Refused:
+                pass  # it is gone
+        time.sleep(0.3)
+    output, folder = lab_up.finish(process)
+    assert process.returncode == 0 and "ended: finished" in output and "1 unverified findings" in output
+    assert len(seen) == 2 and MODEL_KEY not in output + "".join(seen.values())
+    files = {path.name: path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    assert {"audit.jsonl", "transcript.jsonl", "findings.jsonl"} < set(files)
+    assert not any(MODEL_KEY.encode() in content for content in files.values())
+
+    transcript = [json.loads(line) for line in files["transcript.jsonl"].splitlines()]
+    results = [entry["text"] for entry in transcript if entry["kind"] == "result"]
+    assert "<h1>Notes</h1>" in results[0] and "welcome admin (admin)" in results[1] and "http_proxy=" in results[4]
+    assert "canary\n" not in results[3] and "host_out_of_scope" in results[3]
+    assert json.loads(files["findings.jsonl"])["status"] == "unverified"
+    events = lab_up.log(folder)
+    assert [event["event"] for event in events].count("model_asked") == len(SCRIPT)
+    ended = next(event["data"] for event in events if event["event"] == "agent_ended")
+    assert ended["transcript_sha256"] == hashlib.sha256(files["transcript.jsonl"]).hexdigest()
+    allowed = [event for event in events if event["event"] == "request" and event["data"]["allowed"]]
+    assert len(allowed) == len(app_requests(started)) == 3
+    assert lab_up.signer(folder) == "operator" and lab.contacts("canary") == [] and running("") == []
+
+
+def test_a_command_that_never_ends_does_not_hold_up_the_agent(lab_up, in_process, monkeypatch, capsys):
+    """The second one gets away from `timeout` and keeps the output open."""
+    monkeypatch.setattr(agent, "COMMAND_SECONDS", 2)
+    script = lab_up.folder / "slow.json"
+    script.write_text(json.dumps([shell("sleep 100"), shell("setsid sleep 100 & sleep 100"), shell("echo still here")]), encoding="utf-8")
+    started = time.monotonic()
+    code, folder = in_process("--model", f"script:{script}", what="agent")
+    assert code == 0 and "ended: finished" in capsys.readouterr().out and time.monotonic() - started < 60
+    results = [entry["text"] for line in (folder / "transcript.jsonl").read_text().splitlines()
+               if (entry := json.loads(line))["kind"] == "result"]
+    assert "took too long" in results[0] and "still here" in results[2]
+
+
 # --- the end of the controller is the end of the traffic ------------------------------------------
 
 
@@ -396,13 +468,13 @@ def in_process(lab_up):
     """Runs the controller inside this process, so that a test can break a part of it."""
     from red_totems.cli import main
 
-    def execute(command):
+    def execute(*arguments, what="run"):
         path = lab_up.manifest()
         runs = lab_up.folder / f"runs-{lab_up.count}"
         before = {name: signal.getsignal(getattr(signal, name)) for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP")
                   if hasattr(signal, name)}
         try:
-            code = main(["run", str(path), "--key", str(lab_up.folder / "operator.key"), "--runs", str(runs), command])
+            code = main([what, str(path), "--key", str(lab_up.folder / "operator.key"), "--runs", str(runs), *arguments])
         finally:
             for name, handler in before.items():
                 signal.signal(getattr(signal, name), handler)

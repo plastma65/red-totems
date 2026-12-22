@@ -24,6 +24,10 @@ SCHEMA = "engagement/1"
 MAX_BYTES = 1 << 20
 MAX_DURATION = timedelta(days=366)
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+# Who may see the client's data while a model works on it. Two entries for Claude, because the terms differ: `claude-api`
+# is an API account, `claude-code` the operator's own Claude Code with whatever account it is signed in to.
+SELF_HOSTED, CLAUDE_API, CLAUDE_CODE = MODELS = ("self-hosted", "claude-api", "claude-code")
+DEFAULT_STEPS = 100
 
 KEY_ID = re.compile(r"sha256:[0-9a-f]{64}")
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
@@ -45,6 +49,7 @@ class Limits:
     requests_per_second: float
     minutes: int
     usd: float
+    steps: int
 
 
 @dataclass(frozen=True)
@@ -71,7 +76,7 @@ def parse(data: bytes) -> Manifest:
     client = _fields(top["client"], "client", "name contract roe_sha256")
     approver = _fields(top["approver"], "approver", "name title key_id")
     operator = _fields(top["operator"], "operator", "name")
-    limits = _fields(top["limits"], "limits", "requests_per_second minutes usd")
+    limits = _fields(top["limits"], "limits", "requests_per_second minutes usd", "steps")
     handling = _fields(top["data"], "data", "models retention_days")
     return Manifest(
         id=_text(top["id"], "id", _ID),
@@ -87,8 +92,9 @@ def parse(data: bytes) -> Manifest:
             requests_per_second=_number(limits["requests_per_second"], "limits.requests_per_second", 50),
             minutes=_integer(limits["minutes"], "limits.minutes", 24 * 60),
             usd=_number(limits["usd"], "limits.usd", 10_000),
+            steps=_integer(limits.get("steps", DEFAULT_STEPS), "limits.steps", 1000),
         ),
-        models=_list(handling["models"], "data.models", _text),
+        models=_list(handling["models"], "data.models", _model),
         retention_days=_integer(handling["retention_days"], "data.retention_days", 3650),
         emergency=_list(top["emergency"], "emergency", _contact),
     )
@@ -152,6 +158,12 @@ def _list(value: Any, where: str, read: Callable[[Any, str], T], empty: bool = F
     if not isinstance(value, list) or not (value or empty):
         raise ManifestError(where, "must be a list" if empty else "must be a list with at least one entry")
     return tuple(read(entry, f"{where}[{index}]") for index, entry in enumerate(value))
+
+
+def _model(value: Any, where: str) -> str:
+    if value not in MODELS:
+        raise ManifestError(where, f"must be one of {', '.join(MODELS)}")
+    return value
 
 
 def _contact(value: Any, where: str) -> dict[str, str]:
