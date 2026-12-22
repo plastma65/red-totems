@@ -59,10 +59,12 @@ flowchart LR
 
 1. The client's approver signs a manifest that names hosts, ports, addresses, denied paths, time windows and limits.
 2. The operator, who registered the approver's key beforehand, starts a run.
-3. The proxy ends TLS, so it sees the method and path of HTTPS requests too. It looks the host name up once, checks the
+3. The model names one action at a time: a shell command, a note, or a finding. The controller checks it, holds it to the
+   budgets, and runs commands in the sandbox.
+4. The proxy ends TLS, so it sees the method and path of HTTPS requests too. It looks the host name up once, checks the
    address, and connects to exactly that address.
-4. The controller stores each decision in the audit log, refusals included. Only then may the request leave.
-5. At the end the log is sealed with the operator's key. Its final hash goes to the client.
+5. The controller stores each decision in the audit log, refusals included. Only then may the request leave.
+6. At the end the log is sealed with the operator's key. Its final hash goes to the client.
 
 ### Safeguards
 
@@ -156,8 +158,8 @@ Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder t
   (default `http://127.0.0.1:11434/v1`). Its address has to be a loopback or private one, and Ollama's cloud models are
   refused. A server that passes requests on by itself cannot be noticed. Give Ollama room for the conversation, for
   example with `OLLAMA_CONTEXT_LENGTH=16384`: it drops what does not fit.
-- **Claude API**: `pip install -e ".[claude-api]"`, then
-  `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`.
+- **Claude API**: `pip install -e ".[claude-api]"`, then sign in with `ant auth login`
+  ([the `ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)) or set `ANTHROPIC_API_KEY`.
   Claude Opus 5.6 needs 30-day data retention at Anthropic; tell the client.
 - **Claude Code**: for one person who uses their own installation, signed in by themselves. red-totems never touches the
   sign-in. If you offer this to others, use an API key instead. Claude Code's own tools are switched off, and the run
@@ -165,7 +167,16 @@ Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder t
   date, an installation id and your account.
 - Claude has safeguards of its own and may decline security work, even if it is authorized. The run then ends with
   `model_refused`. Anthropic has a
-  [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) for this.
+  [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) for this,
+  with an application and an identity check. red-totems does not ask again or in other words to get around a refusal.
+
+What has been tried with a real model so far, on 2026-12-22:
+
+| Model | Result |
+|---|---|
+| `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
+| `claude-code` | declined by Claude's safeguards, without the verification above |
+| `claude-api` | not tried with a real key yet, only against a fake server |
 
 `limits` in the manifest sets the budgets: `minutes`, `usd` and, if you want, `steps` (100 if left out). A step is one call
 to the model, failed ones included. With the Claude API, a call that could go past `usd` is not made. With Claude Code the
@@ -217,6 +228,9 @@ python -m pytest -m docker
 
 The first set needs no network and no Docker. The second one touches only the lab and takes a few minutes. It replaces a
 lab that is running and stops every other run on the machine.
+
+`python tools/code_graph.py` writes `code-graph.html`, a map of the code that you open in a browser: every module and function
+as a node, who calls whom, which tests cover it, and its source. It works offline.
 
 Read [CLAUDE.md](CLAUDE.md) for the project's rules before changing code.
 
