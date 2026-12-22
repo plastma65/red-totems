@@ -1,12 +1,10 @@
 <p align="center">
-  <img src="assets/logo.svg" width="150" alt="red-totems logo: a red stone guardian inside a ring with one gate">
+  <img src="assets/banner.png" width="100%" alt="red-totems: AI pentests whose scope is enforced by code, not by the agent">
 </p>
 
-<h1 align="center">red-totems</h1>
+# red-totems
 
-<p align="center">
-  Let an AI agent pentest a web application, while <b>code, not the agent, decides what it can reach</b>.
-</p>
+Let an AI agent pentest a web application, while **code, not the agent, decides what it can reach**.
 
 > [!IMPORTANT]
 > Only test systems whose owner has given you written permission. This version works against a local lab only: any other
