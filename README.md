@@ -34,8 +34,9 @@ which exercises every safeguard the agent will be held by.
 | M5 | Evaluation suite with prompt-injection cases, then v0.1 (lab only) | planned |
 | M6 | Real engagements, with proof of domain control | planned |
 
-The specification and technical documents are in [docs](docs/README.md). The design decisions and "done when" criteria are in
-[PLAN.md](PLAN.md) (in Vietnamese and English).
+The [system specification](docs/specification.md) says what the tool does and for whom, and the
+[technical document](docs/technical.md) shows how it is built, with diagrams. The design decisions and "done when" criteria
+are in [PLAN.md](PLAN.md) (in Vietnamese and English).
 
 ## How it works
 
