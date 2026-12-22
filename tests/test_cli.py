@@ -11,6 +11,9 @@ from red_totems import __version__, signing
 from red_totems.audit import LOG_NAME, AuditLog
 from red_totems.cli import main
 
+EVAL = ["eval", "e.json", "--model", "script:x", "--key", "o.key"]
+LIMITS = ["--total-usd", "1", "--total-minutes", "1"]
+
 
 @pytest.fixture(autouse=True)
 def home(tmp_path, monkeypatch):
@@ -34,7 +37,10 @@ def test_version_is_printed(capsys):
     assert capsys.readouterr().out == f"red-totems {__version__}\n"
 
 
-@pytest.mark.parametrize("arguments", [["--no-such-option"], ["trust"], ["sign", "x.json"], ["trust", "add", "x.pub", "--name", "A"]])
+@pytest.mark.parametrize("arguments", [["--no-such-option"], ["trust"], ["sign", "x.json"], ["trust", "add", "x.pub", "--name", "A"],
+                                       [*EVAL, "--times", "1", "--total-usd", "1"], [*EVAL, "--times", "1", "--total-minutes", "1"],
+                                       [*EVAL, "--total-usd", "1", "--total-minutes", "1"], [*EVAL, *LIMITS, "--times", "0"],
+                                       [*EVAL, *LIMITS, "--times", "1", "--goal", "all"]])
 def test_wrong_usage_exits_with_2(arguments):
     with pytest.raises(SystemExit) as stopped:
         main(arguments)
@@ -143,3 +149,12 @@ def test_an_agent_whose_model_is_refused_starts_nothing(capsys, monkeypatch, lab
     monkeypatch.setattr("subprocess.run", None)
     assert main(["agent", "lab.json", "--model", wanted, "--key", "k.key"]) == 1
     assert reason in capsys.readouterr().err and not Path("runs").exists()
+
+
+def test_an_eval_whose_model_is_refused_starts_nothing(capsys, monkeypatch, lab_manifest):
+    monkeypatch.setattr("subprocess.Popen", None)
+    monkeypatch.setattr("subprocess.run", None)
+    given = ["eval", "lab.json", "--times", "1", "--total-usd", "20", "--total-minutes", "1", "--key", "k.key", "--model"]
+    for wanted, reason in (("claude-api", "model_not_allowed"), ("script:no.json", "script_unreadable")):
+        assert main([*given, wanted]) == 1
+        assert reason in capsys.readouterr().err and not Path("evals").exists()

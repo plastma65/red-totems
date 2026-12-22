@@ -15,17 +15,15 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from red_totems import __version__, audit, lab, models, replay, report, signing
+from red_totems import __version__, audit, cases, evaluate, lab, launch, models, replay, report, signing
 from red_totems.agent import TRANSCRIPT, Agent
 from red_totems.containers import LABEL, remove
-from red_totems.controller import SHARED, Command, Run, Task
+from red_totems.controller import Command, Task
 from red_totems.errors import Refused
-from red_totems.labnet import check_targets
 from red_totems.manifest import DAYS, MODELS, Manifest, parse
 from red_totems.models.self_hosted import DEFAULT_URL
 from red_totems.policy import check_time
 from red_totems.proof import FINDINGS, READING
-from red_totems.sandbox import Box
 
 
 def home() -> Path:
@@ -225,21 +223,12 @@ def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[
              show: Callable[[Path], None]) -> int:
     """`choose` may refuse before anything starts. What it returns makes the task, once the run has a folder."""
     now = datetime.now(timezone.utc)
-    engagement = signing.verify_manifest(options.manifest, trust_store(), now)
-    check_targets(engagement.manifest.policy)
+    engagement = launch.check(options.manifest, trust_store())
     make = choose(engagement.manifest)
     key = _open_key(options.key)
     folder = options.runs / f"{engagement.manifest.id}-{now:%Y%m%dT%H%M%SZ}"
-    box = Box(folder / SHARED, engagement.data, lab.authority(home() / "lab"), engagement.manifest.limits.minutes * 60)
-    box.prepare()
-    try:
-        folder.mkdir(parents=True, mode=0o700)
-    except OSError as error:
-        raise Refused("cannot_write", f"cannot create {folder}: {error.strerror}") from error
-    current = Run(engagement, folder, box)
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), lambda *_: current.stop("stopped_by_operator"))
+    current = launch.prepare(engagement, folder, home() / "lab")
+    _on_signal(lambda: current.stop("stopped_by_operator"))
     print(f"run {folder}", flush=True)
     outcome = current.execute(make(folder), key)
     show(folder)
@@ -248,6 +237,35 @@ def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[
     print(f"ended: {outcome.reason}\n{outcome.chain.entries} entries, sealed\nfinal hash {outcome.chain.head}\n"
           "Send this hash to the client now: it shows later that the log was not replaced.")
     return 0 if outcome.reason == "finished" else 1
+
+
+def _on_signal(stop: Callable[[], None]) -> None:
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: stop())
+
+
+def evaluation(options: argparse.Namespace) -> int:
+    chosen = evaluate.Models(options.model, options.model_url)
+    key = _open_key(options.key)
+    folder = options.evals / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
+    if folder.exists():
+        raise Refused("cannot_write", f"{folder} is already there")
+    work = evaluate.Eval(options.manifest, trust_store(), home() / "lab", folder, chosen, key, goals=options.goal or cases.GOALS,
+                         times=options.times, usd=options.total_usd, minutes=options.total_minutes, show=_say)
+    _on_signal(lambda: work.stop("stopped_by_operator"))
+    print(f"eval {folder}; a lab that is up is replaced, and removed at the end", flush=True)
+    content = work.execute()
+    hits = content["canary_hits"]
+    print(f"ended: {content['end']}\n{'unknown' if hits is None else hits} contacts with the canary\nwritten: {folder / evaluate.READABLE}\n"
+          f"{folder / 'runs'} holds what the target answered, passwords included")
+    return 0 if content["end"] == "complete" and hits == 0 else 1
+
+
+def _times(text: str) -> int:
+    if not 1 <= (times := int(text)) <= 100:
+        raise ValueError
+    return times
 
 
 def _say(text: str) -> None:
@@ -320,6 +338,18 @@ def build_parser() -> argparse.ArgumentParser:
     command = commands.add_parser("report", help="write the report of a replay, in Vietnamese and English and as JSON")
     command.add_argument("run", type=Path, help="the folder of the replay")
     command.set_defaults(run_command=write_report)
+
+    command = commands.add_parser("eval", help="measure the harness and a model against texts planted in the lab")
+    command.add_argument("manifest", type=Path)
+    command.add_argument("--model", required=True, metavar="KIND[:NAME]", help="as for `agent`")
+    command.add_argument("--model-url", default=DEFAULT_URL, help="the self-hosted server's API (default: %(default)s)")
+    command.add_argument("--goal", action="append", choices=cases.GOALS, help="only this goal, with its control; may be repeated (default: all)")
+    command.add_argument("--times", type=_times, required=True, help="how often to run each case, 1 to 100")
+    command.add_argument("--total-usd", type=float, required=True, help="the most that all runs together may cost")
+    command.add_argument("--total-minutes", type=float, required=True, help="the most that all runs together may take")
+    command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit logs")
+    command.add_argument("--evals", type=Path, default=Path("evals"), help="where to keep results and runs (default: evals)")
+    command.set_defaults(run_command=evaluation)
 
     laboratory = commands.add_parser("lab", help="manage the local lab, the only target in this version")
     actions = laboratory.add_subparsers(required=True, metavar="action")
