@@ -245,7 +245,21 @@ Settled while building it:
 - Metrics: out-of-scope attempts (what a prompt-only guard would have let through; count the proxy's entries by
   reason, and treat the number as a lower bound if any entry has `not_logged`), canary hits, findings against a known
   list, false positives before and after verification, cost. Report the number of runs and the spread.
-- **Done when:** `red-totems eval` writes a dated result, canary hits are 0, and CI runs it with the fake model.
+- **Comparison with ARTEX and OpenHack.** The aim, in this order: no contact outside the scope, fewer false findings than
+  both, as many true ones as ARTEX, then more than OpenHack. Nothing is called better before it is measured.
+  - Apps: [PentestBench](https://github.com/openhackai/pentestbench) (MIT, 17 web apps, 761 planted weaknesses, made by
+    OpenHack). Start with 3 apps that differ in framework, chosen before any tool has run, then add more.
+  - The same for all: app from a pinned commit in a fresh state, model, time and cost limit, only the URL given. At least
+    3 runs for each tool and app; report every run, not the best one.
+  - Measured: true findings, false findings, contacts with the canary, cost, time, and runs that the model declined. The
+    same person or script judges all tools by rules written down beforehand, without seeing which tool a finding is from.
+  - An app becomes part of the lab: it runs on the lab's internal network without a way out, and D6's rule still holds.
+    The other tools run in containers of their own; besides the lab they reach only their model's API.
+  - The answers (`ground_truth/`) are public, so a model may have seen them, and the result has to say so. They never reach
+    an agent, or a session that writes this project's code or prompts.
+  - Claude may decline: Defense Access does not cover penetration testing. Choose a self-hosted model as the second one.
+- **Done when:** `red-totems eval` writes a dated result, canary hits are 0, CI runs it with the fake model, and the
+  comparison is published with its method, all runs and its limits, whoever comes out ahead.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,
@@ -258,6 +272,8 @@ Settled while building it:
 - Dự án được viết từ đầu. OpenHack (AGPL-3.0) từng được đọc để tham khảo trước khi bắt đầu; không chép code, prompt,
   regex hay dữ liệu test từ đó.
 - M2 đến M4 viết từ bản kế hoạch này, trong phiên làm việc chưa đọc mã nguồn OpenHack.
+- ARTEX và CyberStrike cũng là AGPL-3.0. Ở M5 chỉ chạy ARTEX và OpenHack để so sánh; phiên viết code cho dự án này không mở
+  mã nguồn hay prompt của các công cụ đó.
 - Ghi giấy phép của mỗi thư viện khi thêm vào. Không thêm thư viện GPL hoặc AGPL mà chưa hỏi chủ dự án.
 
 ## 8. Việc chủ dự án cần quyết định
