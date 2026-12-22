@@ -1222,10 +1222,12 @@ GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.
 - an outside review, which M6 requires
 
 By hand, on 2026-12-22: `qwen3:4b` in Ollama, on a machine without a suitable GPU, took 25 minutes for 3 steps and reported one
-open redirect with weak evidence. The one call to Claude Code was declined by Claude's safeguards, and the run ended with
-`model_refused`. Anthropic has a
-[verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) for approved
-security work.
+open redirect with weak evidence. Claude Code was declined by Claude's safeguards at the first call, and the run ended with
+`model_refused`. After the account got Defense Access in Anthropic's
+[verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude),
+Claude Code with Claude Opus 5.5 was not declined: in 8 steps and about a minute it reported all 4 weaknesses that are built
+into the lab, and no false one. These are single runs, and that level does not cover penetration testing, so another run
+may be declined.
 
 ## 14. Outside the specification
 

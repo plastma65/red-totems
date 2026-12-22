@@ -166,17 +166,23 @@ Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder t
   stops if it reports having any. Along with the conversation it sends Anthropic your operating system's version, the
   date, an installation id and your account.
 - Claude has safeguards of its own and may decline security work, even if it is authorized. The run then ends with
-  `model_refused`. Anthropic has a
-  [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) for this,
-  with an application and an identity check. red-totems does not ask again or in other words to get around a refusal.
+  `model_refused`, and red-totems does not ask again or in other words to get around it. Anthropic has a
+  [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) with
+  several levels. Defense Access is for work such as checking and triaging weaknesses. **Penetration testing needs Red Team
+  Access, which only organizations can get**, and work for clients needs its own approval. Read the current terms before
+  you rely on Claude here.
 
 What has been tried with a real model so far, on 2026-12-22:
 
 | Model | Result |
 |---|---|
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
-| `claude-code` | declined by Claude's safeguards, without the verification above |
+| `claude-code`, without verification | declined by Claude's safeguards at the first call |
+| `claude-code` (Claude Opus 5.5), account with Defense Access | not declined. In 8 steps and about a minute it reported all 4 weaknesses built into the lab, and no false one. Claude Code put the cost at 0.32 USD. |
 | `claude-api` | not tried with a real key yet, only against a fake server |
+
+These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
+is: M5 measures that. Another run may be declined.
 
 `limits` in the manifest sets the budgets: `minutes`, `usd` and, if you want, `steps` (100 if left out). A step is one call
 to the model, failed ones included. With the Claude API, a call that could go past `usd` is not made. With Claude Code the
