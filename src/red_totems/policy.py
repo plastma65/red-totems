@@ -156,14 +156,22 @@ def check_time(policy: Policy, now: datetime) -> Decision | None:
 # --- destination --------------------------------------------------------------------------------
 
 
-def _check_destination(policy: Policy, request: Request) -> Decision | None:
-    host = request.host.lower().removesuffix(".")
-    targets = [target for target in policy.targets if target.host == host]
-    if not targets:
+def check_target(policy: Policy, host: str, port: int) -> Decision | None:
+    """The part that needs no address, so that it can be refused before the name is looked up."""
+    host = host.lower().removesuffix(".")
+    ports = [target.ports for target in policy.targets if target.host == host]
+    if not ports:
         return Decision(False, Reason.HOST, host[:253])
-    targets = [target for target in targets if request.port in target.ports]
-    if not targets:
-        return Decision(False, Reason.PORT, str(request.port))
+    if not any(port in allowed for allowed in ports):
+        return Decision(False, Reason.PORT, str(port))
+    return None
+
+
+def _check_destination(policy: Policy, request: Request) -> Decision | None:
+    if refusal := check_target(policy, request.host, request.port):
+        return refusal
+    host = request.host.lower().removesuffix(".")
+    targets = [target for target in policy.targets if target.host == host and request.port in target.ports]
     address = ipaddress.ip_address(request.address)
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped:
         address = address.ipv4_mapped

@@ -50,7 +50,7 @@ class Setup:
         self.port = self.good.port
         self.canary = Upstream(CANARY, self.port, self.ca.issue(NAME) if tls else None)
         self.authority = f"{NAME}:{self.port}"
-        self.log, self.live, self.stored = [], True, True
+        self.log, self.events, self.live, self.stored = [], [], True, True
         now = datetime.now(timezone.utc)
         self.manifest = SimpleNamespace(
             id="ENG-1", limits=SimpleNamespace(requests_per_second=50),
@@ -61,6 +61,7 @@ class Setup:
     async def record(self, event, **data):
         if not self.stored:
             raise TimeoutError
+        self.events.append(event)
         self.log.append(data)
 
     def gate(self, kind=proxy.Gate, own=frozenset()):
@@ -77,6 +78,15 @@ class Setup:
         with Client(port) as client:
             self.tunnel(client, sni)
             return client.get(path, host or self.authority, *headers, method=method)
+
+    def entries(self, count=1, seconds=5):
+        """Waits for this many entries, then makes sure that no more follow."""
+        deadline = time.monotonic() + seconds
+        while len(self.log) < count and time.monotonic() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.3)
+        return [(event, data["host"], data["port"], data["allowed"], data["reason"])
+                for event, data in zip(self.events, self.log)]
 
     @property
     def reasons(self):
@@ -442,13 +452,173 @@ def test_requests_are_spaced_out_refused_ones_too(setup, answers):
         assert time.monotonic() - started >= 1
 
 
+# --- every connection leaves one entry -----------------------------------------------------------
+
+
+def exchange(port, parts):
+    """Sends each part, waits a moment for an answer to it, and then closes the connection."""
+    with socket.create_connection(("127.0.0.1", port), timeout=0.5) as sock:
+        for part in parts:
+            try:
+                sock.sendall(part)
+                sock.recv(65536)
+            except OSError:  # no answer, or closed by the proxy
+                pass
+
+
+def connect_to(host, port):
+    return f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n\r\n".encode()
+
+
+SSH = b"SSH-2.0-x\r\n"
+# What the client sends, with PORT for the port in scope, and the one entry it leaves.
+WITHOUT_A_JUDGED_REQUEST = {
+    "tunnel out of scope, not HTTP": ([connect_to(OTHER, 8080), SSH], ("tunnel", OTHER, 8080, "host_out_of_scope")),
+    "tunnel out of scope, unused": ([connect_to(OTHER, 443)], ("tunnel", OTHER, 443, "host_out_of_scope")),
+    "tunnel to an address": ([connect_to(CANARY, 443)], ("tunnel", CANARY, 443, "host_out_of_scope")),
+    "tunnel to another port": ([connect_to(NAME, 1), SSH], ("tunnel", NAME, 1, "port_out_of_scope")),
+    "tunnel in scope, not HTTP": ([connect_to(NAME, "PORT"), SSH], ("tunnel", NAME, "PORT", "no_request")),
+    "tunnel in scope, unused": ([connect_to(NAME, "PORT")], ("tunnel", NAME, "PORT", "no_request")),
+    "tunnel in scope, broken TLS": ([connect_to(NAME, "PORT"), b"\x16\x03\x01\x00\x05hello"], ("tunnel", NAME, "PORT", "no_request")),
+    "invalid tunnel": (connect_to(OTHER, 443)[:-2] + b"Bad Name: x\r\n\r\n", ("tunnel", OTHER, 443, "host_out_of_scope")),
+    "not HTTP": (SSH, ("connection", "", 0, "no_request")),
+    "nothing": (b"", ("connection", "", 0, "no_request")),
+    "unfinished head": (b"GET http://other.test/ HTTP/1.1\r\nHo", ("connection", "", 0, "no_request")),
+    "no host": (b"GET / HTTP/1.1\r\n\r\n", ("connection", "", 0, "no_request")),
+    "two lengths": (b"POST http://app.test:PORT/ HTTP/1.1\r\nHost: app.test:PORT\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+                    ("request", NAME, "PORT", "not_valid")),
+    "two lengths, out of scope": (b"POST http://other.test/ HTTP/1.1\r\nHost: other.test\r\nContent-Length: 1\r\nTransfer-Encoding: chunked\r\n\r\n",
+                                  ("request", OTHER, 80, "host_out_of_scope")),
+    "too large": (b"POST http://app.test:PORT/ HTTP/1.1\r\nHost: app.test:PORT\r\nContent-Length: 99999999\r\n\r\n",
+                  ("request", NAME, "PORT", "body_too_large")),
+    "unfinished body": (b"POST http://app.test:PORT/ HTTP/1.1\r\nHost: app.test:PORT\r\nContent-Length: 9\r\n\r\nx",
+                        ("request", NAME, "PORT", "not_finished")),
+    "unfinished body, out of scope": (b"POST http://other.test/ HTTP/1.1\r\nHost: other.test\r\nContent-Length: 9\r\n\r\nx",
+                                      ("request", OTHER, 80, "host_out_of_scope")),
+    "trailers": (b"POST http://app.test:PORT/ HTTP/1.1\r\nHost: app.test:PORT\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\nX-Sum: 1\r\n\r\n",
+                 ("request", NAME, "PORT", "not_finished")),
+}
+
+
+@pytest.mark.parametrize("data, entry", WITHOUT_A_JUDGED_REQUEST.values(), ids=WITHOUT_A_JUDGED_REQUEST.keys())
+def test_a_connection_without_a_judged_request_leaves_one_entry(setup, answers, data, entry):
+    def filled(part):
+        return part.replace(b"PORT", str(setup.port).encode())
+    with setup.proxy() as port:
+        exchange(port, [filled(part) for part in (data if isinstance(data, list) else [data])])
+        event, host, number, reason = entry
+        assert setup.entries() == [(event, host, setup.port if number == "PORT" else number, False, reason)]
+    assert untouched(setup.good) and untouched(setup.canary) and lookups == []
+
+
+@pytest.mark.parametrize("data", [connect_to(NAME, "PORT"), WITHOUT_A_JUDGED_REQUEST["trailers"][0],
+                                  WITHOUT_A_JUDGED_REQUEST["unfinished body"][0], b""],
+                         ids=["tunnel", "trailers", "unfinished body", "nothing"])
+def test_a_connection_that_gets_nowhere_is_closed_and_logged(setup, answers, monkeypatch, data):
+    monkeypatch.setattr(proxy, "OPEN_SECONDS", 1)
+    with setup.proxy() as port, socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(data.replace(b"PORT", str(setup.port).encode()))
+        while sock.recv(65536):  # until the proxy closes it
+            pass
+        assert len(setup.entries()) == 1
+    assert untouched(setup.good)
+
+
+def test_a_slow_answer_does_not_count_as_getting_nowhere(setup, answers, monkeypatch):
+    monkeypatch.setattr(proxy, "OPEN_SECONDS", 0.5)
+    with setup.proxy() as port:
+        assert setup.https(port, "/slow")[0] == 200
+        assert len(setup.entries()) == 1
+
+
+def test_a_refused_tunnel_is_logged_before_its_answer(setup, answers):
+    with setup.proxy() as port, Client(port) as client:
+        client.socket.sendall(connect_to(OTHER, 443))
+        assert client.socket.recv(1000).startswith(b"HTTP/1.1 403 refused by the harness: host_out_of_scope\r\n")
+        assert setup.events == ["tunnel"] and setup.reasons == ["host_out_of_scope"]
+
+
+def test_an_unfinished_request_out_of_scope_is_logged_while_it_is_open(setup, answers):
+    with setup.proxy() as port, socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(WITHOUT_A_JUDGED_REQUEST["unfinished body, out of scope"][0])
+        assert setup.entries() == [("request", OTHER, 80, False, "host_out_of_scope")]
+        sock.sendall(b"x" * 8)  # now it is complete, and must not be counted again
+        assert sock.recv(1000).startswith(b"HTTP/1.1 403")
+        assert len(setup.entries()) == 1
+
+
+@pytest.mark.parametrize("path, status, reason", [("/x", 200, "allowed"), ("/payment/x", 403, "path_denied")])
+def test_an_https_request_is_one_entry_and_not_also_a_tunnel(setup, answers, path, status, reason):
+    with setup.proxy() as port:
+        assert setup.https(port, path)[0] == status
+        assert setup.entries() == [("request", NAME, setup.port, reason == "allowed", reason)]
+
+
+@pytest.mark.parametrize("first", [connect_to(OTHER, 443), b"GET http://other.test/ HTTP/1.1\r\nHost: other.test\r\n\r\n"])
+def test_a_connection_ends_with_its_first_refusal(setup, answers, first):
+    """Otherwise a second attempt could follow that has no entry of its own."""
+    with setup.proxy() as port, socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+        sock.sendall(first + first)
+        answer = b""
+        while part := sock.recv(65536):
+            answer += part
+        assert answer.count(b"HTTP/1.1 403") == 1 and len(setup.entries()) == 1
+
+
+def test_a_tunnel_that_cannot_be_logged_is_refused(setup, answers):
+    setup.stored = False
+    with setup.proxy() as port, Client(port) as client:
+        assert client.tunnel(f"{OTHER}:443") == 403
+    assert untouched(setup.good)
+
+
+def test_tunnels_and_broken_connections_do_not_flood_the_log(setup, answers):
+    setup.manifest.limits.requests_per_second = 10
+    gate = setup.gate()
+    sent = [connect_to(OTHER, 443), SSH, b"", connect_to(NAME, setup.port)] * 5
+    with setup.proxy(gate) as port:
+        started = time.monotonic()
+        for data in sent:
+            with socket.create_connection(("127.0.0.1", port)) as sock:
+                sock.sendall(data)
+        while len(setup.log) < len(sent):
+            assert len(setup.log) <= (time.monotonic() - started) * 10 + 1
+            assert time.monotonic() - started < 10
+            time.sleep(0.01)
+        assert len(setup.entries(len(sent))) == len(sent) and gate.unlogged == 0
+
+
+def test_what_the_queue_has_no_room_for_is_counted(setup, answers, monkeypatch):
+    monkeypatch.setattr(proxy, "LONGEST_QUEUE_SECONDS", 0.5)
+    setup.manifest.limits.requests_per_second = 10
+    gate = setup.gate()
+    with setup.proxy(gate) as port:
+        for _ in range(30):
+            with socket.create_connection(("127.0.0.1", port)) as sock:
+                sock.sendall(connect_to(OTHER, 443))
+        time.sleep(1)
+        with Client(port) as client:
+            client.tunnel(f"{OTHER}:443")
+        time.sleep(0.2)
+    assert len(setup.log) < 25 and gate.unlogged == 0
+    assert len(setup.log) + sum(entry.get("not_logged", 0) for entry in setup.log) == 31
+
+
 # --- when a check cannot run ---------------------------------------------------------------------
 
 
 def test_without_a_lease_nothing_leaves(setup, answers):
     setup.live = False
-    with setup.proxy() as port:
-        assert setup.https(port)[0] == 403
+    with setup.proxy() as port, Client(port) as client:
+        assert client.tunnel(setup.authority) == 403
+    assert setup.reasons == ["lease_expired"] and untouched(setup.good)
+
+
+def test_a_lease_that_ends_inside_a_tunnel_stops_the_request(setup, answers):
+    with setup.proxy() as port, Client(port) as client:
+        setup.tunnel(client)
+        setup.live = False
+        assert client.get("/x", setup.authority)[0] == 403
     assert setup.reasons == ["lease_expired"] and untouched(setup.good)
 
 

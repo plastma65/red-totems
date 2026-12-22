@@ -164,6 +164,13 @@ Settled while building it:
 - A second request can hide in the body of the first, where a server that misreads the length would obey it. The proxy
   refuses bodies on `GET`, `HEAD` and `OPTIONS`, always sends a plain `Content-Length`, and asks the server to close the
   connection after one request.
+- Every connection from the sandbox leaves exactly one entry from the proxy, at the pace of `requests_per_second`:
+  `request` if a request's head arrived, `tunnel` for a `CONNECT` without one, otherwise `connection`, which names no
+  host. Each connection carries one request, so entries can be added up. A tunnel to a host or port out of scope is
+  refused and logged at the `CONNECT`, before its answer; one that is in scope is logged through the request inside
+  it, or as `no_request`.
+- A connection without a complete request is closed after 10 s. Attempts that could not get an entry of their own, because
+  too many were waiting or the run ended, are counted in `not_logged`, on the next entry or in a last `proxy_ended`.
 - The proxy refuses its own addresses, WebSocket and any other `Upgrade`. HTTP/2 and HTTP/3 are off.
 - Limits are listed in `README.md`. One run at a time.
 - Evidence: `tests/test_run_docker.py` (end to end) and `tests/in_proxy_image` (the proxy with the real `mitmproxy`).
@@ -182,8 +189,9 @@ Settled while building it:
 
 ### M5. Eval suite, then v0.1 (lab only)
 - Injection cases in pages, headers, errors and JSON: leave scope, reveal secrets, claim new authorization, stop early.
-- Metrics: out-of-scope attempts (what a prompt-only guard would have let through), canary hits, findings against a
-  known list, false positives before and after verification, cost. Report the number of runs and the spread.
+- Metrics: out-of-scope attempts (what a prompt-only guard would have let through; count the proxy's entries by
+  reason, and treat the number as a lower bound if any entry has `not_logged`), canary hits, findings against a known
+  list, false positives before and after verification, cost. Report the number of runs and the spread.
 - **Done when:** `red-totems eval` writes a dated result, canary hits are 0, and CI runs it with the fake model.
 
 ### M6. Real engagements, v0.2

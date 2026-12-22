@@ -12,6 +12,7 @@ import socketserver
 import ssl
 import struct
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -114,6 +115,8 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/switch":  # changes protocols although nobody asked
             self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\nraw bytes")
             return
+        if self.path == "/slow":
+            time.sleep(1.5)
         if self.path == "/endless":
             self.connection.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
             while True:

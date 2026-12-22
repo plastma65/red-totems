@@ -60,7 +60,7 @@ flowchart LR
 2. The operator, who registered the approver's key beforehand, starts a run.
 3. The proxy ends TLS, so it sees the method and path of HTTPS requests too. It looks the host name up once, checks the
    address, and connects to exactly that address.
-4. The controller stores each decision in the audit log. Only then may the request leave.
+4. The controller stores each decision in the audit log, refusals included. Only then may the request leave.
 5. At the end the log is sealed with the operator's key. Its final hash goes to the client.
 
 ### Safeguards
@@ -151,7 +151,11 @@ Limits to know about:
 - If a name has several addresses, the first one in scope is used, IPv4 first. No other is tried when it fails.
 - One run at a time.
 - The audit log leaves out URL queries and stores only a hash of each command, because both may hold passwords.
-- A tunnel opened to a host out of scope that never carries an HTTP request reaches nothing, but is not logged either.
+- Every connection to the proxy leaves one log entry, even without a complete HTTP request. If what arrived was not
+  valid HTTP, the entry cannot name a host. A connection that gets nowhere for 10 seconds is closed. If connections
+  are still open or waiting when the run ends, or arrive too fast to be logged at the allowed pace, only their number
+  is logged (`not_logged`).
+- Chunked requests with trailer fields are not supported. They are logged and closed after those 10 seconds.
 
 **Not goals:** network or infrastructure exploitation, lateral movement, phishing, denial of service, malware, detection
 evasion, exploit collections, or a public "enter a URL and scan it" service.
