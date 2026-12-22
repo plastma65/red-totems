@@ -34,7 +34,8 @@ which exercises every safeguard the agent will be held by.
 | M5 | Evaluation suite with prompt-injection cases, then v0.1 (lab only) | planned |
 | M6 | Real engagements, with proof of domain control | planned |
 
-The design decisions, threat model and "done when" criteria are in [PLAN.md](PLAN.md) (in Vietnamese and English).
+The specification and technical documents are in [docs](docs/README.md). The design decisions and "done when" criteria are in
+[PLAN.md](PLAN.md) (in Vietnamese and English).
 
 ## How it works
 

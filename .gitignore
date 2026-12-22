@@ -7,3 +7,4 @@ dist/
 *.key
 runs/
 .hypothesis/
+/code-graph.html

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT
+     Copyright (c) 2026 Tuan Anh Tran
+     The page that tools/code_graph.py fills in. Opening this file itself shows nothing. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>red-totems code map</title>
+<style>
+  :root { --bg:#17120f; --card:#221a16; --line:#43352d; --text:#f2e3cf; --soft:#b8a593; --out:#ff6b63; --in:#7cc4ff; --pick:#f2e3cf; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--bg); color:var(--text); font:14px/1.45 "Segoe UI",system-ui,sans-serif; height:100vh; display:grid; grid-template:auto 1fr / 1fr minmax(320px,30vw) }
+  header { grid-column:1/-1; display:flex; flex-wrap:wrap; gap:8px 20px; align-items:center; padding:10px 16px; border-bottom:1px solid var(--line) }
+  h1 { font-size:16px; margin:0 } header small, .soft { color:var(--soft) }
+  input[type=search] { flex:1 1 220px; max-width:360px; background:var(--card); color:inherit; border:1px solid var(--line); border-radius:6px; padding:6px 10px; font:inherit }
+  .key i { display:inline-block; width:10px; height:10px; border-radius:2px; margin:0 5px 0 12px }
+  #map { position:relative; overflow:auto; padding:16px }
+  #rows { position:relative; display:flex; gap:44px; width:max-content; min-width:100%; padding-right:34px }
+  .row { display:flex; flex-direction:column; gap:18px }
+  .card { width:212px; background:var(--card); border:1px solid var(--line); border-radius:8px; padding:8px }
+  .card h2 { font-size:14px; margin:0 }
+  button { font:inherit; color:inherit; background:none; border:0; text-align:left; cursor:pointer; border-radius:4px; padding:1px 5px; display:block; width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+  button:hover { background:#3a2c25 } button:focus-visible, input:focus-visible, summary:focus-visible { outline:2px solid var(--in) }
+  .unit { font:12.5px/1.5 Consolas,ui-monospace,monospace }
+  .dim #map .unit:not(.pick):not(.in):not(.out) { opacity:.32 }
+  .pick { background:var(--pick)!important; color:var(--bg) } .in { color:var(--in) } .out { color:var(--out) } .hit { outline:1px solid var(--pick) }
+  svg { position:absolute; inset:0; pointer-events:none; overflow:visible }
+  path { fill:none; stroke-width:1.6; opacity:.85 } path.likely { stroke-dasharray:5 4 }
+  aside { border-left:1px solid var(--line); overflow:auto; padding:14px 16px }
+  aside h2 { font-size:16px; margin:0 0 2px; overflow-wrap:anywhere } aside h3 { font-size:13px; margin:16px 0 4px }
+  aside div.unit { overflow-wrap:anywhere; margin-bottom:3px }
+  pre { background:var(--card); border:1px solid var(--line); border-radius:6px; padding:10px; overflow:auto; font:12px/1.5 Consolas,ui-monospace,monospace; max-height:46vh }
+  @media (max-width:800px) { body { grid-template:auto 1fr 45vh / 1fr } aside { border-left:0; border-top:1px solid var(--line) } }
+</style>
+</head>
+<body>
+<header>
+  <h1>red-totems code map</h1><small id="about"></small>
+  <input type="search" id="search" placeholder="Find a function or module" aria-label="Find a function or module">
+  <span class="key soft"><i style="background:var(--in)"></i>uses the selected one<i style="background:var(--out)"></i>used by the selected one</span>
+</header>
+<div id="map"><div id="rows"><svg id="lines" aria-hidden="true"></svg></div></div>
+<aside id="side"></aside>
+<script>
+"use strict";
+const DATA = /*DATA*/null;
+const make = (tag, text = "", name = "") => { const e = document.createElement(tag); e.textContent = text; e.className = name; return e; };
+const byId = id => document.getElementById(id);
+const units = new Map(DATA.units.map(unit => [unit.id, { ...unit, users: [], tests: [] }]));
+for (const unit of units.values()) for (const [to, certain] of Object.entries(unit.calls)) units.get(to).users.push([unit.id, certain]);
+for (const test of DATA.tests) for (const [to, certain] of Object.entries(test.calls)) units.get(to).tests.push([test, certain]);
+const buttons = new Map(), titles = new Map();
+let picked = "";
+
+byId("about").textContent = `commit ${DATA.commit}, ${DATA.modules.length} modules, ${units.size} functions and classes`;
+for (const layer of [...new Set(DATA.modules.map(module => module.layer))].sort((a, b) => b - a)) {
+  const row = make("div", "", "row");
+  for (const module of DATA.modules.filter(module => module.layer === layer)) {
+    const card = make("section", "", "card"), heading = make("h2"), title = make("button", module.name);
+    title.onclick = () => showModule(module);
+    titles.set(module.name, title); heading.append(title); card.append(heading);
+    for (const unit of units.values()) if (unit.module === module.name) {
+      const button = make("button", (unit.class ? "class " : "") + unit.name, "unit");
+      button.title = unit.name; button.onclick = () => pick(unit.id);
+      buttons.set(unit.id, button); card.append(button);
+    }
+    row.append(card);
+  }
+  byId("rows").append(row);
+}
+
+function clear() {
+  picked = ""; byId("lines").replaceChildren(); document.body.classList.remove("dim");
+  for (const button of buttons.values()) button.classList.remove("pick", "in", "out");
+}
+
+function pick(id) {
+  clear(); picked = id;
+  const unit = units.get(id);
+  document.body.classList.add("dim"); buttons.get(id).classList.add("pick");
+  for (const [other] of unit.users) buttons.get(other).classList.add("in");
+  for (const other of Object.keys(unit.calls)) buttons.get(other).classList.add("out");
+  draw(); showUnit(unit);
+  history.replaceState(null, "", "#" + id);
+}
+
+function draw() {
+  const lines = byId("lines"); lines.replaceChildren();
+  if (!picked) return;
+  const unit = units.get(picked), origin = byId("rows").getBoundingClientRect();
+  const place = id => { const box = buttons.get(id).getBoundingClientRect(); return { left: box.left - origin.left, right: box.right - origin.left, y: box.top - origin.top + box.height / 2 }; };
+  const line = (from, to, certain, color) => {
+    const a = place(from), b = place(to), same = Math.abs(a.left - b.left) < 5, ahead = same || b.left > a.left;
+    const x1 = ahead ? a.right : a.left, x2 = same ? b.right : ahead ? b.left : b.right, bend = same ? 28 : Math.max(30, Math.abs(x2 - x1) / 2);
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", `M${x1},${a.y} C${x1 + (ahead ? bend : -bend)},${a.y} ${x2 + (same ? bend : ahead ? -bend : bend)},${b.y} ${x2},${b.y}`);
+    path.style.stroke = `var(--${color})`; if (!certain) path.setAttribute("class", "likely");
+    lines.append(path);
+  };
+  for (const [other, certain] of unit.users) line(other, picked, certain, "in");
+  for (const [other, certain] of Object.entries(unit.calls)) line(picked, other, certain, "out");
+}
+
+/* Everything that could notice a change of this unit, however many calls away. */
+function affected(id) {
+  const seen = new Set([id]), waiting = [id];
+  while (waiting.length) for (const [user] of units.get(waiting.pop()).users) if (!seen.has(user)) { seen.add(user); waiting.push(user); }
+  seen.delete(id);
+  return [...seen].sort();
+}
+
+function list(side, title, entries, none) {
+  side.append(make("h3", `${title} (${entries.length})`));
+  if (!entries.length) side.append(make("div", none, "soft"));
+  for (const [id, certain] of entries) {
+    const button = make("button", id + (certain ? "" : "  likely"), "unit"); button.onclick = () => pick(id); side.append(button);
+  }
+}
+
+function showUnit(unit) {
+  const side = byId("side"), module = DATA.modules.find(module => module.name === unit.module);
+  side.replaceChildren(make("h2", unit.id), make("div", `${module.path}:${unit.line}`, "soft"));
+  if (unit.doc) side.append(make("p", unit.doc));
+  list(side, "Used by", unit.users, "Nothing in the package. It may be an entry point, or called through a variable.");
+  list(side, "Uses", Object.entries(unit.calls), "Nothing else in the package.");
+  side.append(make("h3", `Test code that calls it directly (${unit.tests.length})`));
+  if (!unit.tests.length) side.append(make("div", "None. It may still be tested through something that uses it.", "soft"));
+  for (const [test, certain] of unit.tests) side.append(make("div", `${test.path}:${test.line} ${test.name}${certain ? "" : "  likely"}`, "unit"));
+  const reach = affected(unit.id), details = make("details");
+  details.append(make("summary", `A change could affect ${reach.length} others`));
+  for (const id of reach) { const button = make("button", id, "unit"); button.onclick = () => pick(id); details.append(button); }
+  side.append(make("h3", "Reach"), details, make("h3", "Source"), make("pre", unit.source));
+  side.scrollTop = 0;
+}
+
+function showModule(module) {
+  clear();
+  const side = byId("side"), users = DATA.modules.filter(other => other.imports.includes(module.name));
+  side.replaceChildren(make("h2", module.name), make("div", `${module.path}, ${module.lines} lines`, "soft"), make("p", module.doc));
+  for (const [title, names] of [["Imports", module.imports], ["Imported by", users.map(user => user.name)]]) {
+    side.append(make("h3", `${title} (${names.length})`));
+    for (const name of names) { const button = make("button", name, "unit"); button.onclick = () => showModule(DATA.modules.find(other => other.name === name)); side.append(button); }
+  }
+}
+
+function welcome() {
+  const side = byId("side");
+  side.replaceChildren(make("h2", "How to read this map"));
+  for (const text of ["Each card is a module. Modules on the left use the ones to their right.",
+    "Click a function to see what uses it, what it uses, which test code calls it, and its source. Escape clears the selection.",
+    "A dashed line is a likely link: a call on an object whose exact type the map cannot tell. Callbacks that are called through a variable are missing."]) side.append(make("p", text));
+}
+
+byId("search").oninput = event => {
+  const text = event.target.value.trim().toLowerCase(); let first = null;
+  for (const [id, button] of [...titles, ...buttons]) {
+    const hit = text !== "" && id.toLowerCase().includes(text);
+    button.classList.toggle("hit", hit); if (hit && !first) first = button;
+  }
+  first?.scrollIntoView({ block: "center", inline: "center" });
+};
+byId("search").onkeydown = event => { if (event.key === "Enter") document.querySelector(".card .hit")?.click(); };
+document.onkeydown = event => { if (event.key === "Escape") { clear(); welcome(); } };
+addEventListener("resize", draw);
+const wanted = decodeURIComponent(location.hash.slice(1));
+if (units.has(wanted)) { pick(wanted); buttons.get(wanted).scrollIntoView({ block: "center" }); } else welcome();
+</script>
+</body>
+</html>

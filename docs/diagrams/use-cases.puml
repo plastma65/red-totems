@@ -1,0 +1,49 @@
+' SPDX-License-Identifier: MIT
+' Copyright (c) 2026 Tuan Anh Tran
+@startuml use-cases
+title red-totems: use cases
+left to right direction
+skinparam backgroundColor white
+skinparam shadowing false
+skinparam packageStyle rectangle
+
+actor "Approver\n(client side)" as approver
+actor "Operator\n(runs the test)" as operator
+actor "Reviewer\n(client or auditor)" as reviewer
+
+rectangle "red-totems" {
+  usecase "UC1 Make a key pair" as UC1
+  usecase "UC2 Review and sign\na manifest" as UC2
+  usecase "UC3 Trust a key" as UC3
+  usecase "UC4 Check a manifest" as UC4
+  usecase "UC5 Start or remove\nthe lab" as UC5
+  usecase "UC6 Run a command\nin the sandbox" as UC6
+  usecase "UC7 Stop a run" as UC7
+  usecase "UC8 See what reached\nthe canary" as UC8
+  usecase "UC9 Verify an audit log" as UC9
+  usecase "Verify the\nsignature and dates" as verify
+  usecase "Seal the audit log" as seal
+  usecase "UC10 Let an agent test\n(planned, M3)" as UC10 #line.dashed
+  usecase "UC11 Replay findings\nand report (planned, M4)" as UC11 #line.dashed
+}
+
+approver -- UC1
+approver -- UC2
+operator -- UC1
+operator -- UC3
+operator -- UC4
+operator -- UC5
+operator -- UC6
+operator -- UC7
+operator -- UC8
+operator -- UC10
+operator -- UC11
+UC9 -- reviewer
+operator -- UC9
+
+UC4 ..> verify : <<include>>
+UC6 ..> verify : <<include>>
+UC6 ..> seal : <<include>>
+UC7 ..> UC6 : <<extend>>
+UC10 ..> UC6 : <<extend>>
+@enduml
