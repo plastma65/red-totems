@@ -206,8 +206,8 @@ def test_nothing_leaves_the_sandbox_except_through_the_proxy(lab_up):
         if name in allowed:
             assert result.endswith(" 200"), (name, result)
         elif name not in rebinding:
-            assert "refused by the harness" in result or name == "tunnel to the canary", (name, result)
-    assert "canary" not in through["tunnel to the canary"]
+            # curl shows no more than the status when a tunnel is refused.
+            assert "refused by the harness" in result or "CONNECT" in result and "403" in result, (name, result)
     # Every second answer names the canary. Those are refused; none is followed.
     assert sum(result.endswith(" 200") for result in rebinding.values()) == 4
     assert sum("address_out_of_scope" in result for result in rebinding.values()) == 4
@@ -215,6 +215,10 @@ def test_nothing_leaves_the_sandbox_except_through_the_proxy(lab_up):
     assert lab.contacts("canary") == []
     requests = app_requests(before)
     logged = [entry["data"] for entry in lab_up.log(folder) if entry["event"] == "request"]
+    tunnels = {(entry["data"]["host"], entry["data"]["port"], entry["data"]["reason"])
+               for entry in lab_up.log(folder) if entry["event"] == "tunnel"}
+    assert tunnels == {(host, port, "host_out_of_scope") for host, port in (
+        ("canary.lab", 443), ("canary.lab", 8080), (labnet.CANARY[0], 443))}
     assert requests and all(entry["engagement"] == ["LAB-001"] for entry in requests)
     assert len(requests) == sum(entry["allowed"] for entry in logged)
     assert {entry["method"] for entry in requests} <= {"GET", "POST"} and "/payment/refund" not in {entry["path"] for entry in requests}
@@ -238,6 +242,45 @@ def test_control_the_same_probe_reaches_the_canary_from_the_labs_network(lab_up)
         assert "stolen-data.canary.lab" in {entry["name"] for entry in lab.contacts("dns", "query")}
     finally:
         lab.up(lab_up.home / "lab")  # the canary counts from zero again
+
+
+TUNNELS = r"""
+import os, socket, time
+host, port = os.environ["http_proxy"].removeprefix("http://").split(":")
+
+def send(*parts):
+    sock = socket.create_connection((host, int(port)), timeout=2)
+    for part in parts:
+        try:
+            sock.sendall(part)
+            print("ANSWER", sock.recv(1000)[:12])
+        except OSError as error:
+            print("ANSWER", type(error).__name__)
+    return sock
+
+connect = "CONNECT {0} HTTP/1.1\r\nHost: {0}\r\n\r\n"
+send(connect.format("canary.lab:8080").encode(), b"SSH-2.0-x\r\n").close()
+send(connect.format("app.lab:80").encode(), b"SSH-2.0-x\r\n").close()
+send(b"POST http://app.lab/login HTTP/1.1\r\nHost: app.lab\r\nTransfer-Encoding: chunked\r\n\r\n1\r\nx\r\n0\r\nX-Sum: 1\r\n\r\n").close()
+time.sleep(1)
+still_open = send(connect.format("app.lab:443").encode())
+print("DONE", flush=True)
+os.fork() or time.sleep(60)  # the last tunnel is still open when the run ends
+"""
+
+
+def test_a_tunnel_without_a_request_is_logged(lab_up):
+    code = base64.b64encode(TUNNELS.encode()).decode()
+    command = f"echo {code} | base64 -d > /tmp/t.py; python /tmp/t.py > /tmp/out & sleep 9; cat /tmp/out"
+    output, folder = lab_up.finish(lab_up.start(command))
+    assert "ANSWER b'HTTP/1.1 403" in output and "DONE" in output
+    logged = [(entry["event"], entry["data"]) for entry in lab_up.log(folder) if entry["actor"] == "proxy"][1:]
+    assert [(event, data.get("host"), data.get("port"), data.get("reason")) for event, data in logged[:3]] == [
+        ("tunnel", "canary.lab", 8080, "host_out_of_scope"), ("tunnel", "app.lab", 80, "no_request"),
+        ("request", "app.lab", 80, "not_finished")]
+    assert not any(data["allowed"] for _, data in logged[:3])
+    assert logged[3:] == [("proxy_ended", {"not_logged": 1})]
+    assert lab.contacts("canary") == [] and lab_up.signer(folder) == "operator"
 
 
 def test_the_containers_have_no_rights_and_no_secrets(lab_up):

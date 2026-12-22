@@ -5,6 +5,9 @@
 mitmproxy logs an exception in a hook and then carries on, so every hook refuses first and allows last.
 The first line on standard input is the configuration. After that, each event goes to the controller as a line of
 JSON, and a request leaves only after the controller answered that the event is in the audit log.
+
+Every connection from the sandbox leaves one entry, at the pace of the engagement: its request if there is one to
+judge, otherwise what is known about the attempt. Each connection carries one request, so nothing is counted twice.
 """
 
 from __future__ import annotations
@@ -20,11 +23,12 @@ import threading
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO
 
-from mitmproxy import http
+from mitmproxy import ctx, http
 from mitmproxy.net.http import url
 from mitmproxy.options import Options
 from mitmproxy.proxy.server_hooks import ServerConnectionHookData
@@ -33,7 +37,7 @@ from mitmproxy.tools.dump import DumpMaster
 from red_totems.labnet import in_lab
 from red_totems.lease import POLL_SECONDS, Watch
 from red_totems.manifest import Manifest, parse
-from red_totems.policy import Reason, Request, decide
+from red_totems.policy import Reason, Request, check_target, check_time, decide
 
 LEASE_PATH = Path("/lease/lease")
 ENGAGEMENT_HEADER = "X-Pentest-Engagement"
@@ -41,6 +45,7 @@ STARTUP_SECONDS = 60
 ACK_SECONDS = 5
 LOOKUP_SECONDS = 5
 LONGEST_QUEUE_SECONDS = 30
+OPEN_SECONDS = 10  # for the sandbox to finish its request, counted from the start of the connection
 
 # What keeps every byte behind `Gate.request`. None of these is a setting of the harness.
 OPTIONS: dict[str, Any] = {
@@ -76,8 +81,11 @@ class Channel:
         """Returns once the event is in the audit log; raises when that takes too long."""
         answered: asyncio.Future[None] = asyncio.get_running_loop().create_future()
         self._waiting.append(answered)
-        self._out.write(json.dumps({"event": event, "data": data}).encode("ascii") + b"\n")
+        self.announce(event, **data)
         await asyncio.wait_for(answered, ACK_SECONDS)
+
+    def announce(self, event: str, **data: Any) -> None:
+        self._out.write(json.dumps({"event": event, "data": data}).encode("ascii") + b"\n")
 
     def answer(self) -> None:
         answered = self._waiting.popleft()
@@ -101,18 +109,114 @@ class Pace:
         return True
 
 
+@dataclass
+class Attempt:
+    """A connection that has no entry in the log yet, and the entry it gets if it ends like this."""
+
+    event: str = "connection"
+    reason: str = "no_request"
+    data: dict[str, Any] = field(default_factory=lambda: {"host": "", "port": 0})
+
+
 class Gate:
-    """`request` looks a name up once and judges the result; `server_connect` connects to exactly that address."""
+    """`request` looks a name up once and judges the result; `server_connect` connects to exactly that address.
+
+    Whoever takes a connection out of `open` writes its entry. A request whose connection is not there is refused.
+    """
 
     def __init__(self, manifest: Manifest, live: Callable[[], bool], record: Record, own: frozenset[str]) -> None:
         self.manifest, self.live, self.record, self.own = manifest, live, record, own
-        self.hosts = {target.host for target in manifest.policy.targets}
         self.pace = Pace(manifest.limits.requests_per_second)
         self.pins: dict[tuple[str, str, int], str] = {}
+        self.open: dict[str, Attempt] = {}
+        self.timers: dict[str, asyncio.Task[None]] = {}
+        self.unlogged = 0  # connections without an entry so far
+        self.dropped = 0  # those among them that will not get one, because too many were waiting
+
+    # --- one entry for each connection
+
+    def client_connected(self, client: Any) -> None:
+        self.open[client.id] = Attempt()
+        self.unlogged += 1
+        self.timers[client.id] = asyncio.create_task(self._give_up(client.id))
+
+    async def _give_up(self, client: str) -> None:
+        """Closes a connection that got nowhere. mitmproxy itself would wait for ten minutes."""
+        await asyncio.sleep(OPEN_SECONDS)
+        if client in self.open:
+            await ctx.master.addons.get("proxyserver").connections[client].on_timeout()
+
+    async def client_disconnected(self, client: Any) -> None:
+        self.pins = {key: address for key, address in self.pins.items() if key[0] != client.id}
+        self.timers.pop(client.id).cancel()
+        attempt = self.open.pop(client.id, None)
+        if attempt and await self._turn():
+            await self._write(attempt.event, allowed=False, reason=attempt.reason, **attempt.data)
+
+    async def _turn(self) -> bool:
+        """Waits until one more entry may be written. If too many are waiting, only their number is kept."""
+        if await self.pace.slot():
+            return True
+        self.dropped += 1
+        return False
+
+    async def _write(self, event: str, **data: Any) -> None:
+        counted, self.dropped = self.dropped, 0
+        await self.record(event, **data, **({"not_logged": counted} if counted else {}))
+        self.unlogged -= 1 + counted
+
+    def _refuse_target(self, host: str, port: int) -> str:
+        """Why nothing at all may be sent there, or an empty string."""
+        try:
+            if not self.live():
+                return "lease_expired"
+            refusal = (check_time(self.manifest.policy, datetime.now(timezone.utc))
+                       or check_target(self.manifest.policy, host, port))
+            return refusal.reason if refusal else ""
+        except Exception as error:  # a check that cannot run is a refusal
+            return f"{Reason.CHECK_FAILED}:{type(error).__name__}"
+
+    async def _refuse_early(self, flow: http.HTTPFlow, attempt: Attempt) -> None:
+        """Answers and logs an attempt that is out of scope, before it is complete."""
+        reason = self._refuse_target(flow.request.host, flow.request.port)
+        if not reason:
+            flow.response = None
+            return
+        del self.open[flow.client_conn.id]
+        if not await self._turn():
+            flow.response = _refusal("too_many_waiting", 429)
+            return
+        await self._write(attempt.event, allowed=False, reason=reason, **attempt.data)
+        flow.response = _refusal(reason)
+
+    async def http_connect(self, flow: http.HTTPFlow) -> None:
+        """A tunnel by itself sends nothing. The request inside is judged like any other, and is then its entry."""
+        flow.response = _refusal("not_checked")
+        if attempt := self.open.get(flow.client_conn.id):
+            attempt.event, attempt.data = "tunnel", {"host": flow.request.host[:253], "port": flow.request.port}
+            await self._refuse_early(flow, attempt)
+
+    async def requestheaders(self, flow: http.HTTPFlow) -> None:
+        flow.response = _refusal("not_checked")
+        if attempt := self.open.get(flow.client_conn.id):
+            attempt.reason = "not_valid" if flow.error else "not_finished"
+            attempt.event = "tunnel" if flow.request.method == "CONNECT" else "request"
+            attempt.data = _describe(flow.request)
+            await self._refuse_early(flow, attempt)
+
+    def error(self, flow: http.HTTPFlow) -> None:
+        attempt = self.open.get(flow.client_conn.id)
+        if attempt and flow.error and "body_size_limit" in flow.error.msg:
+            attempt.reason = "body_too_large"
+
+    # --- the request itself
 
     async def request(self, flow: http.HTTPFlow) -> None:
+        if self.open.pop(flow.client_conn.id, None) is None:  # refused and logged already
+            flow.response = flow.response or _refusal("connection_used")
+            return
         flow.response = _refusal("not_checked")
-        if not await self.pace.slot():
+        if not await self._turn():
             flow.response = _refusal("too_many_waiting", 429)
             return
         request, address = flow.request, ""
@@ -121,10 +225,7 @@ class Gate:
         except Exception as error:  # a check that cannot run is a refusal
             reason = f"{Reason.CHECK_FAILED}:{type(error).__name__}"
         allowed = reason == Reason.ALLOWED
-        # The query is left out because it may hold a password or a token.
-        await self.record("request", allowed=allowed, reason=reason, method=request.method[:32], scheme=request.scheme,
-                          host=request.host[:253], port=request.port, path=request.path.split("?", 1)[0][:1000],
-                          address=address)
+        await self._write("request", allowed=allowed, reason=reason, **_describe(request, address))
         flow.response = _refusal(reason)
         if not allowed or not self.live():
             return
@@ -155,19 +256,19 @@ class Gate:
         # Inside a tunnel `request.host` is the CONNECT target, while the Host header is what the client wrote.
         if [(_host(name), port or url.default_port(request.scheme)) for name, port in named] != [(host, request.port)]:
             return "host_header_mismatch", ""
-        if host not in self.hosts:
-            return Reason.HOST, ""  # before the lookup: a name can carry data to whoever answers for it
+        if refusal := check_target(self.manifest.policy, host, request.port):
+            return refusal.reason, ""  # before the lookup: a name can carry data to whoever answers for it
         methods = tuple(part.strip().upper() for name, value in headers if name in METHOD_HEADERS
                         for part in value.split(","))
         paths = [request.path, *(value for name, value in headers if name in PATH_HEADERS)]
-        refusal: tuple[str, str] = "name_not_found", ""
+        refused: tuple[str, str] = "name_not_found", ""
         for number, address in enumerate(await _addresses(host)):
             reason = self._judge_address(request, host, address, methods, paths)
             if reason == Reason.ALLOWED:
                 return reason, address
             if number == 0:
-                refusal = reason, address
-        return refusal
+                refused = reason, address
+        return refused
 
     def _judge_address(self, request: http.Request, host: str, address: str, methods: tuple[str, ...],
                        paths: list[str]) -> str:
@@ -200,12 +301,19 @@ class Gate:
         elif flow.response:
             flow.response.headers["Connection"] = "close"  # mitmproxy closes this side too, so tell the client
 
-    def client_disconnected(self, client: Any) -> None:
-        self.pins = {key: address for key, address in self.pins.items() if key[0] != client.id}
-
 
 def _refusal(reason: str, status: int = 403) -> http.Response:
-    return http.Response.make(status, f"refused by the harness: {reason}\n", {"Content-Type": "text/plain"})
+    """Also the last answer on its connection, so that no second attempt can follow without an entry."""
+    text = f"refused by the harness: {reason}"
+    response = http.Response.make(status, text + "\n", {"Content-Type": "text/plain", "Connection": "close"})
+    response.reason = text  # clients that ask for a tunnel show the status line at most, not the body
+    return response
+
+
+def _describe(request: http.Request, address: str = "") -> dict[str, Any]:
+    """For the log. The query is left out because it may hold a password or a token."""
+    return {"method": request.method[:32], "scheme": request.scheme, "host": request.host[:253], "port": request.port,
+            "path": request.path.split("?", 1)[0][:1000], "address": address}
 
 
 def _plain(name: str) -> str:
@@ -255,10 +363,23 @@ async def serve(config: dict[str, Any], out: BinaryIO, watch: Watch) -> None:
     upstream = folder / "upstream.pem"
     upstream.write_text(config["upstream_ca"], encoding="ascii")
 
+    manifest = parse(base64.b64decode(config["manifest"]))
+    gate = Gate(manifest, watch.live, channel.record, frozenset(config["own"]))
+
+    def last_words() -> None:
+        """The run is over, or the controller is gone. Nobody answers any more, so nothing else can be sent."""
+        try:
+            if gate.unlogged:
+                channel.announce("proxy_ended", not_logged=gate.unlogged)
+        finally:
+            os._exit(4)
+
     def answers() -> None:
         for _ in sys.stdin.buffer:
             loop.call_soon_threadsafe(channel.answer)
-        os._exit(4)  # the controller is gone
+        loop.call_soon_threadsafe(last_words)
+        time.sleep(0.5)
+        os._exit(4)  # the event loop is stuck
 
     class Ready:
         async def running(self) -> None:
@@ -274,8 +395,7 @@ async def serve(config: dict[str, Any], out: BinaryIO, watch: Watch) -> None:
                                 ssl_verify_upstream_trusted_ca=str(upstream)),
                         with_termlog=False, with_dumper=False)
     master.options.update(**OPTIONS)
-    manifest = parse(base64.b64decode(config["manifest"]))
-    master.addons.add(Gate(manifest, watch.live, channel.record, frozenset(config["own"])), Ready())
+    master.addons.add(gate, Ready())
     await master.run()
 
 
