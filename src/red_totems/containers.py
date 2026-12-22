@@ -29,6 +29,10 @@ LOCKED_DOWN = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--re
 # No route out, and no address on the Docker host that a container could reach.
 CLOSED = ("--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
 
+# Docker Desktop on Windows cannot read a bind mount whose folder lies deeper than this below the drive: opening a file in it
+# fails in the container, whatever the path's length. Measured with 15 to 18 levels and Docker 29.8.2.
+MOST_LEVELS = 16 if sys.platform == "win32" else None
+
 
 def docker(*arguments: str, stdin: bytes | None = None, timeout: float = 60) -> str:
     try:
@@ -67,6 +71,14 @@ def build(name: str, files: dict[str, bytes]) -> str:
     print(f"building {tag} (first use, needs the internet)", file=sys.stderr)
     docker("build", "--quiet", "--tag", tag, "-", stdin=context.getvalue(), timeout=900)
     return tag
+
+
+def check_depth(source: Path) -> None:
+    """Refuse a folder that a container could not read. For the time before anything starts: later it would only look like a crash."""
+    levels = len(source.resolve().parts) - 1
+    if MOST_LEVELS and levels > MOST_LEVELS:
+        raise Refused("folder_too_deep", f"{source.resolve()} lies {levels} levels below the drive, and Docker Desktop on Windows can read "
+                                         f"at most {MOST_LEVELS}. Choose a folder that is at least {levels - MOST_LEVELS} nearer to the drive's root")
 
 
 def mount(source: Path, target: str) -> tuple[str, str]:

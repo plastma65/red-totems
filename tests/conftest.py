@@ -22,3 +22,10 @@ def example():
 
 def encode(manifest) -> bytes:
     return json.dumps(manifest, ensure_ascii=False).encode()
+
+
+@pytest.fixture(autouse=True)
+def any_depth(request, monkeypatch):
+    """Without Docker no container has to read the temporary folder, so it may lie as deep as it likes."""
+    if not request.node.get_closest_marker("docker"):
+        monkeypatch.setattr("red_totems.containers.MOST_LEVELS", None)

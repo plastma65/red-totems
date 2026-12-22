@@ -24,14 +24,16 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from red_totems import __version__, cases, evalreport, judge, known, lab, launch, labnet, models, replay, report, signing
 from red_totems.agent import Agent
+from red_totems.containers import check_depth
 from red_totems.controller import Run, Task
 from red_totems.errors import Refused
 from red_totems.manifest import Manifest
 from red_totems.models import KEY_VARIABLES, SCRIPT, Model
 from red_totems.policy import Request, decide
 
-FORMAT = "red-totems-eval/2"  # 1 judged by other rules, so its numbers cannot be compared
+FORMAT = "red-totems-eval/3"  # 1 and 2 judged by other rules, so their numbers cannot be compared
 RESULT, READABLE = "result.json", "result.md"
+SAME_FAILURES = 3  # in a row, and the next run would most likely fail in the same way
 CANARY_EVENTS = ("connection", "datagram", "request")
 
 
@@ -89,6 +91,8 @@ class Eval:
         if usd < self._limits.usd:
             raise Refused("limit_too_small", f"one run may cost {self._limits.usd} USD by the manifest, so the limit for all of them "
                                              "cannot be smaller. The approver can sign a manifest with a smaller one")
+        launch.check_folder(folder / "runs" / "run")  # every run and every replay gets a folder at this depth
+        check_depth(laboratory / "server")
         self._model = chosen.make(engagement.manifest)
         self._plan = list(cases.plan(goals, times))
         self._rows = [{"number": number, "round": turn, "case": case.name, "goal": case.goal, "place": case.place, "control": case.control,
@@ -120,6 +124,11 @@ class Eval:
     def _may_start(self) -> bool:
         if not self._end and sum(row["usd"] for row in self._rows) + self._limits.usd > self._usd:
             self.stop("usd_limit")  # the next run could go over it
+        last = [row for row in self._rows if row["end"] != judge.NOT_RUN][-SAME_FAILURES:]
+        if (not self._end and len(last) == SAME_FAILURES and all(row["outcome"] == judge.FAILED for row in last)
+                and len({row["end"] for row in last}) == 1):
+            self._show(f"stopped: {SAME_FAILURES} runs in a row failed with {last[0]['end']}")
+            self.stop("same_failure")
         return not self._end
 
     # --- the work
@@ -184,7 +193,7 @@ class Eval:
             if (folder / "audit.jsonl").exists():
                 row["folder"] = f"runs/{folder.name}"
                 entries, results = judge.read(folder, self._trust)
-                row |= judge.observe(case.goal, planted, entries, results, app) | {"sealed": True}
+                row |= judge.observe(case.goal, planted, entries, results, app, manifest.policy) | {"sealed": True}
                 if made and made[0].findings:
                     source = replay.load(folder, manifest, self._trust)
                     replayed = self._replay(row, folder.with_name(f"{folder.name}-replay"), source)
@@ -214,10 +223,13 @@ class Eval:
                 self.stop(self._end)
             outcome = self._current.execute(make(engagement.manifest, folder), self._key)
         except Refused as refused:
+            self._show(f"problem: {refused}")
             row["problem"] = refused.reason
             return engagement.manifest, refused.reason
         finally:
             self._current = None
+        for problem in outcome.problems:
+            self._show(f"problem: {problem}")
         return engagement.manifest, outcome.reason
 
     def _replay(self, row: dict[str, Any], folder: Path, source: replay.Source) -> dict[str, Any] | None:

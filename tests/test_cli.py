@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 from conftest import encode
 
-from red_totems import __version__, signing
+from red_totems import __version__, containers, signing
 from red_totems.audit import LOG_NAME, AuditLog
 from red_totems.cli import main
+from red_totems.errors import Refused
 
 EVAL = ["eval", "e.json", "--model", "script:x", "--key", "o.key"]
 LIMITS = ["--total-usd", "1", "--total-minutes", "1"]
@@ -158,3 +159,25 @@ def test_an_eval_whose_model_is_refused_starts_nothing(capsys, monkeypatch, lab_
     for wanted, reason in (("claude-api", "model_not_allowed"), ("script:no.json", "script_unreadable")):
         assert main([*given, wanted]) == 1
         assert reason in capsys.readouterr().err and not Path("evals").exists()
+
+
+def test_a_run_whose_folder_containers_cannot_read_starts_nothing(tmp_path, capsys, monkeypatch, lab_manifest):
+    monkeypatch.setattr("subprocess.Popen", None)
+    monkeypatch.setattr("subprocess.run", None)
+    levels = len((tmp_path / "runs" / "LAB-001" / "shared" / "lease").resolve().parts) - 1
+    monkeypatch.setattr(containers, "MOST_LEVELS", levels - 1)
+    assert main(["run", "lab.json", "true", "--key", "k.key"]) == 1
+    assert "folder_too_deep" in capsys.readouterr().err and not Path("runs").exists()
+    monkeypatch.setattr(containers, "MOST_LEVELS", 1)
+    assert main(["lab", "up"]) == 1
+    assert "folder_too_deep" in capsys.readouterr().err
+
+
+def test_the_deepest_folder_that_containers_can_read(tmp_path, monkeypatch):
+    levels = len(tmp_path.resolve().parts) - 1
+    monkeypatch.setattr(containers, "MOST_LEVELS", levels)
+    containers.check_depth(tmp_path)
+    with pytest.raises(Refused, match=f"{levels + 1} levels below the drive"):
+        containers.check_depth(tmp_path / "x")
+    monkeypatch.setattr(containers, "MOST_LEVELS", None)  # not on Windows
+    containers.check_depth(tmp_path / "x")

@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from red_totems import lab, signing
+from red_totems.containers import check_depth
 from red_totems.controller import SHARED, Run
 from red_totems.errors import Refused
 from red_totems.labnet import check_targets
@@ -20,7 +21,13 @@ def check(manifest: Path, trust: signing.TrustStore) -> signing.Engagement:
     return engagement
 
 
+def check_folder(folder: Path) -> None:
+    """`folder` is the one of a run. The deepest that its containers read are `lease` and `ca` in its shared part."""
+    check_depth(folder / SHARED / "lease")
+
+
 def prepare(engagement: signing.Engagement, folder: Path, laboratory: Path) -> Run:
+    check_folder(folder)
     box = Box(folder / SHARED, engagement.data, lab.authority(laboratory), engagement.manifest.limits.minutes * 60)
     box.prepare()
     try:

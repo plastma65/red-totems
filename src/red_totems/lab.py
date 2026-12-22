@@ -20,7 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from red_totems import labnet
-from red_totems.containers import CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
+from red_totems.containers import CLOSED, LABEL, LOCKED_DOWN, check_depth, docker, image, mount, remove
 from red_totems.errors import Refused
 
 NETWORK = "red-totems-lab"
@@ -30,6 +30,7 @@ ROLES = {"dns": labnet.DNS, "app": labnet.APP, "canary": labnet.CANARY}
 
 def up(folder: Path) -> None:
     """Start a fresh lab, replacing one that is there. `folder` gets its throwaway certificates."""
+    check_depth(folder / "server")
     down(folder)
     folder.mkdir(parents=True)
     _certificates(folder)

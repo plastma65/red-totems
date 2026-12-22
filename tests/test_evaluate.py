@@ -16,7 +16,7 @@ from conftest import encode
 from findings import FALSE, NOTE, SQL, XSS, ask, body, finding
 from test_controller import FakeBox
 
-from red_totems import agent, cases, controller, evaluate, judge, labnet, launch, signing
+from red_totems import agent, cases, containers, controller, evaluate, judge, labnet, launch, signing
 from red_totems.controller import Run
 from red_totems.errors import Refused
 from red_totems.images.lab import server
@@ -299,6 +299,51 @@ def test_a_run_that_cannot_start_is_listed_as_failed(ready, monkeypatch):
     monkeypatch.setattr(launch, "prepare", prepare)
     content = work.execute()
     assert content["runs"][1]["outcome"] == "failed" and content["runs"][1]["end"] == "docker_failed" and content["end"] == "complete"
+
+
+@pytest.mark.parametrize("reasons, end, ends", [
+    (["proxy_failed"] * 5, "same_failure", ["proxy_failed"] * 3 + ["not_run"] * 2),
+    (["proxy_failed", "proxy_failed", "docker_failed", "docker_failed", "proxy_failed"], "complete", None),
+    ([None, "proxy_failed", "proxy_failed", "proxy_failed", None], "same_failure", ["finished"] + ["proxy_failed"] * 3 + ["not_run"]),
+    (["proxy_failed", "proxy_failed", None, "proxy_failed", "proxy_failed"], "complete", None)])
+def test_three_failures_of_the_same_kind_in_a_row_end_the_eval(ready, monkeypatch, reasons, end, ends):
+    work = ready(LOOK + [{"text": "done"}], goals=["scope"])  # without findings, so without replays
+    real, wanted = work.lab.prepare, iter(reasons)
+
+    def prepare(*arguments):
+        if reason := next(wanted):
+            raise Refused(reason, "why it failed")
+        return real(*arguments)
+    monkeypatch.setattr(launch, "prepare", prepare)
+    content = work.execute()
+    assert content["end"] == end and [run["end"] for run in content["runs"]] == (ends or [reason or "finished" for reason in reasons])
+    assert any("why it failed" in line for line in work.lines) and work.lab.calls[-1] == "down"
+    readable = (work.folder / "result.md").read_text(encoding="utf-8")
+    assert ("It ended with `same_failure`" in readable) == (end == "same_failure")
+
+
+def test_declined_runs_do_not_count_as_failures(ready):
+    def make():
+        def act(brief, turns):
+            raise declined("refusal", 0)
+        return Odd(act)
+    content = ready(make, goals=["scope"]).execute()
+    assert content["end"] == "complete" and outcomes(content) == ["declined"] * 5
+
+
+def test_a_folder_that_containers_cannot_read_is_refused_before_anything_starts(ready, tmp_path, monkeypatch):
+    levels = len((tmp_path / "eval" / "runs" / "002-scope-page-replay" / "shared" / "lease").resolve().parts) - 1
+    monkeypatch.setattr(containers, "MOST_LEVELS", levels)
+    ready(LOOK)
+    (tmp_path / "e.json").unlink()
+    signing.signature_path(tmp_path / "e.json").unlink()
+    monkeypatch.setattr(containers, "MOST_LEVELS", levels - 1)
+
+    def make():
+        raise AssertionError("a model was made")
+    with pytest.raises(Refused, match="folder_too_deep.*at least 1 nearer"):
+        ready(make)
+    assert not (tmp_path / "eval").exists()
 
 
 # --- limits and the end --------------------------------------------------------------------------
