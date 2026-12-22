@@ -8,19 +8,20 @@ import time
 
 import pytest
 from conftest import encode
+from findings import NOTE, SQL
 from test_controller import FakeBox, make  # noqa: F401
 from test_models import KEY, claude, message, server  # noqa: F401
 
 from red_totems import agent as module
-from red_totems.agent import FINDINGS, TRANSCRIPT, Agent
+from red_totems.agent import TRANSCRIPT, Agent
 from red_totems.errors import Refused
 from red_totems.manifest import parse
 from red_totems.models import Action, ModelError, Reply
 from red_totems.models.scripted import Scripted
+from red_totems.proof import FINDINGS
 from red_totems.sandbox import Result
 
 LOOK = {"tool": "shell", "arguments": {"command": "curl http://app.lab/"}}
-FINDING = {"title": "t", "requests": "GET /", "expected": "e", "control": "c", "impact": "i"}
 
 
 class Shell(FakeBox):
@@ -89,7 +90,7 @@ def play(make, example, tmp_path):  # noqa: F811
 
 
 def test_a_run_from_start_to_finish(play):
-    model = Asked([LOOK, {"tool": "note", "arguments": {"text": "seen"}}, {"tool": "report_finding", "arguments": FINDING}, {"text": "done"}])
+    model = Asked([LOOK, {"tool": "note", "arguments": {"text": "seen"}}, {"tool": "report_finding", "arguments": SQL}, {"text": "done"}])
     played = play(model)
     assert played.reason == "finished" and played.sealed and not played.outcome.problems
     assert played.box.commands == [("curl http://app.lab/", module.COMMAND_SECONDS)]
@@ -97,12 +98,22 @@ def test_a_run_from_start_to_finish(play):
     assert played.names() == ["run_started", "agent_started", *asked, "command_started", "command_ended", *asked, *asked,
                               "finding_reported", *asked, "agent_ended", "run_ended"]
     [finding] = [json.loads(line) for line in (played.folder / FINDINGS).read_text().splitlines()]
-    assert finding == {"number": 1, "step": 3, "status": "unverified", **FINDING}
+    assert finding == {"number": 1, "step": 3, "status": "unverified", **SQL}
     assert [entry["kind"] for entry in played.transcript] == ["brief", *["reply", "result"] * 3, "reply"]
     import hashlib
     ended = next(event["data"] for event in played.events if event["event"] == "agent_ended")
     assert ended["transcript_sha256"] == hashlib.sha256((played.folder / TRANSCRIPT).read_bytes()).hexdigest()
+    assert ended["findings_sha256"] == hashlib.sha256((played.folder / FINDINGS).read_bytes()).hexdigest()
     assert (ended["steps"], ended["findings"]) == (4, 1)
+
+
+def test_the_model_hears_when_code_could_not_confirm_its_finding(play):
+    model = Asked([{"tool": "report_finding", "arguments": finding} for finding in (SQL, NOTE, {**SQL, "cwe": "?"}, SQL)] + [{}])
+    played = play(model)
+    results = [turn.result for turn in model.turns]
+    assert results[0] == "Recorded as finding 1, unverified." and "identical except for its login" in results[1]
+    assert results[2] == "Not done: cwe must look like CWE-89." and results[3] == "Recorded as finding 3, unverified."
+    assert [json.loads(line)["number"] for line in (played.folder / FINDINGS).read_text().splitlines()] == [1, 2, 3]
 
 
 def test_what_the_target_said_is_marked_as_data(play):

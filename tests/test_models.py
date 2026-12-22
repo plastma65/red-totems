@@ -15,6 +15,7 @@ import pytest
 from conftest import encode
 
 from red_totems import models
+from red_totems.agent import TOOLS
 from red_totems.errors import Refused
 from red_totems.manifest import parse
 from red_totems.models import Action, Brief, ModelError, Reply, Tool, Turn, self_hosted
@@ -426,3 +427,25 @@ def test_claude_code_missing_or_unusable_is_refused(monkeypatch):
             ClaudeCode()
     with pytest.raises(Refused, match="unknown_model"):
         ClaudeCode("--mcp-config=x")
+
+
+# --- the agent's real tools -----------------------------------------------------------------------
+
+
+def objects(schema):
+    if isinstance(schema, dict):
+        if schema.get("type") == "object":
+            yield schema
+        for part in schema.values():
+            yield from objects(part)
+
+
+def test_the_agents_tools_fit_every_kind_of_model(program):
+    """The Claude API checks arguments strictly only if each object is closed and needs all its fields."""
+    found = [each for tool in TOOLS for each in objects(tool.schema())]
+    assert len(found) > 5 and all(each["additionalProperties"] is False and set(each["required"]) == set(each["properties"]) for each in found)
+    command = program.says(INIT)._command(Brief("rules", "task", TOOLS), 1.0)
+    arguments = json.loads(command[command.index("--json-schema") + 1])["properties"]["arguments"]["properties"]
+    assert arguments["attack"]["items"]["properties"]["method"]["enum"] and arguments["command"]["type"] == "string"
+    assert "`control`, The same for a harmless comparison" in command[command.index("--system-prompt") + 1]
+    assert len(" ".join(command)) < 20_000  # Windows allows about 32,000 characters
