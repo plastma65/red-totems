@@ -1447,7 +1447,7 @@ GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.
 - flaws in Docker, the kernel or `mitmproxy` themselves
 - any target other than the lab, which the code refuses
 - the Claude API with a real key
-- how well any model finds weaknesses, or fills in the form of a finding, which M5 measures. Only one run with a real model has used that form.
+- how well any model finds weaknesses, or fills in the form of a finding, which M5 measures. Only two runs with a real model have used that form.
 - reports in other Markdown readers than GitHub's kind
 - an outside review, which M6 requires
 
@@ -1463,6 +1463,11 @@ A second run with Claude Code, with the form of a finding that M4 brought, repor
 about a minute. The replay confirmed 3 of them and left the missing access check `unverified`, as it should. In step 8 the
 model called `note` as if it were a tool of Claude Code, which has no such tool, so nothing ran. The run ended with
 `claude_code_not_confined` all the same: any use of a tool ends it, and that stays so.
+
+Since then the instructions say that the names of actions are not tools. In a third run the model used `note` as it should,
+and the run went on to its limit of 12 steps, in about a minute. It reported the same 4 weaknesses, the missing access check
+once for reading and once for changing a note. The replay confirmed the same 3 and left both access findings `unverified`.
+One run does not show that the mistake cannot happen again.
 
 ## 14. Outside the specification
 

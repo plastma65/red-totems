@@ -190,7 +190,7 @@ What has been tried with a real model so far, on 2026-12-22:
 |---|---|
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
 | `claude-code`, without verification | declined by Claude's safeguards at the first call |
-| `claude-code` (Claude Opus 5.5), account with Defense Access | not declined. In each of 2 runs it reported all 4 weaknesses built into the lab, and no false one, in at most 8 steps and about a minute. Claude Code put the cost at 0.33 USD a run. The replay of the second run confirmed 3 and left the missing access check to a person. That run ended early, because the model called a tool that Claude Code does not have. |
+| `claude-code` (Claude Opus 5.5), account with Defense Access | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab, and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
 | `claude-api` | not tried with a real key yet, only against a fake server |
 
 These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
