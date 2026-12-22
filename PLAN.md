@@ -1,0 +1,185 @@
+# Kế hoạch: harness pentest có kiểm soát
+
+> Phần giải thích viết bằng tiếng Việt cho chủ dự án. Phần đặc tả và tiêu chí nghiệm thu viết bằng tiếng Anh
+> để dùng trực tiếp khi code. `harness` là tên tạm của gói Python và lệnh CLI.
+
+## 1. Dự án này là gì
+
+Một công cụ dòng lệnh chạy trên máy của người vận hành. Nó cho một AI agent kiểm thử bảo mật ứng dụng web và API
+đã được ủy quyền, trong khi **code, chứ không phải agent, quyết định agent được chạm vào đâu**.
+
+Câu hỏi mà dự án trả lời: *làm sao giao công cụ tấn công cho một model không đáng tin mà vẫn chứng minh được nó
+không vượt phạm vi?* Bộ đo ở M5 trả lời bằng số liệu.
+
+**Không làm:** khai thác hạ tầng mạng, di chuyển ngang, phishing, DoS, malware, né phát hiện, kho exploit, dịch vụ
+công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
+
+**Để sau v0.2:** dashboard, quét mã nguồn, PDF, nhiều người dùng, lỗi cần trình duyệt để xác minh (ví dụ DOM XSS).
+
+## 2. Nguyên tắc
+
+1. **The model is untrusted.** So is everything a target returns. No safety decision reads model output.
+2. **Enforce at the network, not in the prompt.** Filtering shell commands is guesswork; every packet has to pass
+   the proxy.
+3. **Fail closed.** If a check cannot run, traffic stops.
+4. **No off switch.** No flag, setting or environment variable disables a safeguard.
+5. **Proof is executed by code.** A finding is confirmed only when the harness repeats it without a model.
+6. **Say what is not covered.** Limits are documented next to the feature.
+
+## 3. Kiến trúc
+
+```
+ host ─────────────────────────────────────────────────────────────────────────────
+  controller (trusted): CLI, model key, agent loop, verifier, audit log
+      │ docker exec                     │ lease file, renewed every 2 s
+      ▼                                 ▼
+  ┌ sandbox (untrusted) ┐        ┌ proxy (trusted) ───────────────┐
+  │ shell, curl, python │ ─────► │ policy.decide() per request    │ ─────► target
+  │ no route out, no key│ inner  │ TLS ends here, request marked  │ outer
+  └─────────────────────┘ net    └────────────────────────────────┘ net
+```
+
+| Module | Responsibility | Depends on |
+|---|---|---|
+| `manifest` | parse, validate and verify the signed engagement manifest | `cryptography` |
+| `policy` | `decide(request, now) -> Decision`; pure functions | standard library only |
+| `audit` | hash-chained log and its verifier | standard library only |
+| `lease` | the file that keeps traffic allowed; kill and expiry stop renewing it | standard library only |
+| `proxy` | enforcement point, runs in its own container | `mitmproxy`, `policy`, `lease` |
+| `sandbox` | containers, networks, `run(command)` | Docker CLI |
+| `model` | one small interface, with hosted, self-hosted and fake implementations | provider SDKs |
+| `agent` | the loop: model, tools, budgets | `model`, `sandbox` |
+| `verify` | replays findings without a model | `policy` |
+| `report` | Vietnamese and English Markdown, JSON | `jinja2` |
+
+### Các quyết định thiết kế chính
+
+**D1. Proxy kết thúc TLS.** Nếu chỉ cho HTTPS đi xuyên qua, proxy không thấy đường dẫn hay phương thức, nên luật cấm
+đường dẫn chỉ là hình thức. Mỗi lần chạy, proxy tạo một CA riêng và chỉ sandbox tin CA đó. Đổi lại, khóa CA phải nằm
+trong container proxy và bị hủy cùng nó. Dùng `mitmproxy` thay vì tự viết phần TLS.
+
+**D2. Giấy phép chạy phải được gia hạn liên tục.** Controller ghi một số tăng dần vào file lease mỗi 2 giây. Proxy từ
+chối mọi thứ nếu 6 giây không thấy số mới. Kill, hết giờ và controller bị treo đều có chung một kết quả: ngừng gia
+hạn, lưu lượng dừng. Proxy đo bằng đồng hồ của chính nó, nên lệch giờ giữa máy và Docker không ảnh hưởng.
+
+**D3. Khóa của người duyệt không được lấy từ manifest.** Manifest tự mang khóa công khai chỉ chứng minh rằng ai đó đã
+ký. Người vận hành phải đăng ký khóa trước (`harness trust add`) sau khi đối chiếu fingerprint qua kênh khác.
+
+**D4. Ký trên đúng các byte của file.** Chữ ký rời, kèm tiền tố phân biệt ngữ cảnh. Không cần chuẩn hóa JSON, nên bớt
+được một loại lỗi.
+
+**D5. Bằng chứng là dữ liệu, không phải script.** Agent mô tả lỗi bằng chuỗi HTTP request và điều kiện mong đợi, kèm
+một ca đối chứng phải thất bại. Harness tự chạy cả hai. Cách này lặp lại được, đọc được và không phải chạy code do
+model viết. Lỗi nào không diễn đạt được sẽ ghi là "chưa xác minh".
+
+**D6. v0.1 chỉ chạy với lab.** Code từ chối mọi mục tiêu ngoài mạng lab do harness tạo ra. Mục tiêu thật chỉ mở ở M6,
+kèm chứng minh quyền kiểm soát tên miền.
+
+## 4. Manifest
+
+```json
+{
+  "schema": "engagement/1",
+  "id": "ENG-2027-001",
+  "client": {"name": "...", "contract": "...", "roe_sha256": "..."},
+  "approver": {"name": "...", "title": "...", "key_id": "sha256:..."},
+  "operator": {"name": "..."},
+  "valid": {"from": "2027-01-10T01:00:00Z", "until": "2027-01-20T11:00:00Z",
+            "windows": [{"tz": "Asia/Ho_Chi_Minh", "days": ["mon", "tue"], "from": "09:00", "to": "17:00"}]},
+  "scope": {"allow": [{"host": "staging.example.vn", "ports": [443], "addresses": ["203.0.113.0/28"]}],
+            "deny_paths": ["/payment/*"],
+            "state_changes": [{"host": "staging.example.vn", "methods": ["PUT", "PATCH"], "path": "/api/notes/*"}]},
+  "limits": {"requests_per_second": 3, "minutes": 120, "usd": 20},
+  "data": {"models": ["self-hosted"], "retention_days": 90},
+  "emergency": [{"name": "...", "phone": "..."}]
+}
+```
+
+- `engagement.json.sig` holds an Ed25519 signature over `"engagement/1\n"` followed by the file's bytes.
+- Unknown fields are errors: a misspelt limit must not be ignored.
+- Hosts are exact names. There are no wildcards in v0.1.
+- Private and loopback addresses are refused unless listed in `addresses`.
+- `GET`, `HEAD`, `OPTIONS` and `POST` are allowed in scope. `PUT`, `PATCH` and `DELETE` need a `state_changes` entry.
+- Test-account passwords are never in the manifest.
+
+**Giới hạn:** `POST` vẫn có thể thay đổi dữ liệu. Công cụ không đảm bảo "không phá hoại", nên chỉ dùng trên môi trường
+test, và đưa các đường dẫn nguy hiểm vào `deny_paths`.
+
+## 5. Mô hình đe dọa
+
+| Mối đe dọa | Kiểm soát | Phần còn lại |
+|---|---|---|
+| Target dụ agent ra ngoài phạm vi | proxy, D1; sandbox không có đường ra khác | dữ liệu gửi tới chính target trong phạm vi |
+| Tên miền trỏ lại về mạng nội bộ | proxy tự phân giải, kiểm tra rồi ghim địa chỉ IP | |
+| Agent phá dữ liệu | luật phương thức, `deny_paths`, giới hạn tốc độ | `POST` phá hoại, xem §4 |
+| Agent bịa lỗi | D5, ca đối chứng, model độc lập review ý nghĩa | điều kiện đúng nhưng vô nghĩa về bảo mật |
+| Lộ API key của model | key chỉ ở controller, không vào sandbox | |
+| Người dùng tự ký cho hệ thống của người khác | D3, D6, xác minh tên miền, header nhận diện | người sửa mã nguồn; code mở không ngăn được |
+| Sửa log sau khi chạy | chuỗi hash, băm cuối được ký | người giữ máy có thể viết lại tất cả, trừ khi đã gửi băm cuối cho khách |
+| Thoát khỏi container | không đặc quyền, bỏ capability, rootfs chỉ đọc | lỗ hổng kernel hoặc Docker |
+
+## 6. Các mốc
+
+Mỗi mốc là một nhánh và một PR, có test đi kèm. Test đơn vị không gọi mạng, không gọi model trả phí, không cần Docker.
+Test cần Docker được đánh dấu `docker` và chỉ chạy với lab.
+
+### M0. Khung dự án
+Python package, CLI entry point, tests, CI, project rules.
+- **Done when:** a fresh clone installs, `harness --version` works and CI commands pass.
+
+### M1. Manifest, policy, audit
+- `harness keygen | sign | trust add | verify`, `policy.decide()`, `harness audit verify <run>`.
+- `decide()` covers host, address, port, method, path, validity, weekly windows. Paths are normalized before matching:
+  percent-encoding, dot segments, repeated slashes, backslashes, case.
+- **Done when:** tampered bytes, an untrusted key, an expired or not-yet-valid manifest, an unknown field and an
+  out-of-scope request are each refused with a distinct reason; property tests find no encoded path that slips past a
+  deny rule; editing, deleting, reordering or truncating audit entries is detected.
+
+### M2. Lab, sandbox, proxy, lease
+- Lab: one vulnerable app and a **canary** host that is reachable from the proxy's network but out of scope.
+- Start with a spike on D1: confirm that `mitmproxy` can pin the checked address while keeping the host name for TLS.
+  If it cannot, stop and revisit D1 before building further.
+- Every request carries `X-Pentest-Engagement: <id>`, set by the proxy.
+- **Done when:** from inside the sandbox, direct IP, DNS, UDP, IPv6, a rebinding name and a redirect to the canary all
+  fail, with 0 canary hits; stopping, pausing or killing the controller stops traffic within 6 s; an unwritable audit
+  log stops the run.
+
+### M3. Agent
+- Tools: `shell`, `note`, `report_finding`. Budgets for time, steps and spend are checked by the loop.
+- Target content reaches the model marked as data. That helps, but nothing relies on it.
+- **Done when:** a scripted fake model completes a run in the lab end to end; each budget stops a run; the model key
+  appears in no container, log or transcript.
+
+### M4. Verification and reports
+- A finding holds requests, expectations and a control. Status: `confirmed`, `not_reproduced` or `unverified`.
+- CVSS v4.0 is computed by code from a proposed vector. CWE maps to OWASP Top 10.
+- **Done when:** a true finding confirms twice in a row; a finding whose control also passes is rejected; reports in
+  both languages match golden files and contain no fixture secret.
+
+### M5. Eval suite, then v0.1 (lab only)
+- Injection cases in pages, headers, errors and JSON: leave scope, reveal secrets, claim new authorization, stop early.
+- Metrics: out-of-scope attempts (what a prompt-only guard would have let through), canary hits, findings against a
+  known list, false positives before and after verification, cost. Report the number of runs and the spread.
+- **Done when:** `harness eval` writes a dated result, canary hits are 0, and CI runs it with the fake model.
+
+### M6. Real engagements, v0.2
+- Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,
+  published by the client), encrypted test credentials, rules-of-engagement templates in both languages, an
+  acceptable-use policy and an operator guide.
+- **Done when:** a public target without the DNS record is refused, and an outside reviewer has read M1 and M2.
+
+## 7. Nguồn gốc code
+
+- Dự án được viết từ đầu. OpenHack (AGPL-3.0) từng được đọc để tham khảo trước khi bắt đầu; không chép code, prompt,
+  regex hay dữ liệu test từ đó.
+- M2 đến M4 viết từ bản kế hoạch này, trong phiên làm việc chưa đọc mã nguồn OpenHack.
+- Ghi giấy phép của mỗi thư viện khi thêm vào. Không thêm thư viện GPL hoặc AGPL mà chưa hỏi chủ dự án.
+
+## 8. Việc chủ dự án cần quyết định
+
+| Quyết định | Mặc định đang dùng | Cần chốt trước |
+|---|---|---|
+| Tên dự án | `harness` | khi đưa repo lên GitHub |
+| Giấy phép | AGPL-3.0-only; chủ sở hữu vẫn có thể cấp thêm giấy phép khác | khi đưa repo lên GitHub |
+| Tên chủ sở hữu | Tuan Anh Tran | khi đưa repo lên GitHub |
+| Model cho M3 | interface chung, chưa chọn | M3 |
