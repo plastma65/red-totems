@@ -19,7 +19,8 @@ license = "MIT"
 classifiers = ["Private :: Do Not Upload"]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<10", "hypothesis>=6"]
+claude-api = ["anthropic>=2,<3"]
+test = ["pytest>=8,<10", "hypothesis>=6", "anthropic>=2,<3"]
 
 [project.scripts]
 red-totems = "red_totems.cli:main"

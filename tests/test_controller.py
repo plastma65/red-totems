@@ -14,7 +14,7 @@ from conftest import WORKING_HOURS, encode
 from red_totems import audit, controller, signing
 from red_totems.audit import LOG_NAME, read_chain
 from red_totems.cli import _printable
-from red_totems.controller import SHARED, Run
+from red_totems.controller import SHARED, Command, Run
 from red_totems.errors import Refused
 from red_totems.manifest import parse
 from red_totems.sandbox import Result
@@ -31,7 +31,7 @@ class FakeBox:
         self.calls.append("start")
         on_event("ready", {})
 
-    def run(self, command):
+    def run(self, command, seconds=None):
         self.calls.append("run")
         self.during(self)
         return Result(0, b"output", False)
@@ -62,7 +62,8 @@ def make(tmp_path, example, monkeypatch):
             self.run = Run(engagement, folder, box, **{"now": lambda: WORKING_HOURS, **clocks})
 
         def execute(self):
-            return self.run.execute("true", key)
+            self.command = Command("true")
+            return self.run.execute(self.command, key)
 
         def events(self):
             return [json.loads(line) for line in (folder / LOG_NAME).read_text().splitlines()]
@@ -79,7 +80,7 @@ def wait_for_the_end(box):
 def test_a_run_is_logged_and_sealed(make):
     made = make(FakeBox())
     outcome = made.execute()
-    assert outcome.reason == "finished" and outcome.result.output == b"output" and not outcome.problems
+    assert outcome.reason == "finished" and made.command.result.output == b"output" and not outcome.problems
     assert made.box.calls == ["start", "run", "cut", "close", "close"]
     assert [entry["event"] for entry in made.events()] == [
         "run_started", "ready", "command_started", "command_ended", "run_ended"]
@@ -89,7 +90,7 @@ def test_a_run_is_logged_and_sealed(make):
 
 def test_the_command_itself_is_not_logged(make):
     made = make(FakeBox())
-    made.run.execute("curl -u admin:hunter2 http://app.lab", signing.load_private(made.folder.parent / "operator.key"))
+    made.run.execute(Command("curl -u admin:hunter2 http://app.lab"), signing.load_private(made.folder.parent / "operator.key"))
     assert "hunter2" not in (made.folder / LOG_NAME).read_text()
 
 

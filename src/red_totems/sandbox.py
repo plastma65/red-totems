@@ -142,17 +142,24 @@ class Box:
             except OSError:
                 pass
 
-    def run(self, command: str) -> Result:
+    def run(self, command: str, seconds: int | None = None) -> Result:
         """Run a shell command in the sandbox. Output beyond the limit is read and dropped."""
-        process = subprocess.Popen(["docker", "exec", f"{self.name}-sandbox", "sh", "-c", command],
+        limit = ("timeout", "--kill-after=5", str(seconds)) if seconds else ()
+        process = subprocess.Popen(["docker", "exec", f"{self.name}-sandbox", *limit, "sh", "-c", command],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART)
         assert process.stdout
+        if seconds:  # a process that got away from `timeout` can keep the output open
+            timer = threading.Timer(seconds + 10, process.kill)
+            timer.daemon = True
+            timer.start()
         kept, dropped = bytearray(), False
         with process.stdout:
             while part := process.stdout.read1(65536):
                 room = MAX_OUTPUT - len(kept)
                 kept += part[:room]
                 dropped = dropped or len(part) > room
+        if seconds:
+            timer.cancel()
         return Result(process.wait(), bytes(kept), dropped)
 
     def cut(self) -> None:

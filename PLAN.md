@@ -102,6 +102,9 @@ kèm chứng minh quyền kiểm soát tên miền.
 - `engagement.json.sig` holds an Ed25519 signature over `"engagement/1\n"` followed by the file's bytes.
 - Unknown fields are errors: a misspelt limit must not be ignored.
 - Hosts are exact names or addresses. There are no wildcards in v0.1.
+- `data.models` lists the kinds of model that may see the client's data: `self-hosted`, `claude-api`, `claude-code`. The two
+  for Claude are separate because their accounts and terms differ. Any other word is an error.
+- `limits.steps` is optional: the most calls to a model in one run, 100 if left out.
 - With `addresses`, only those ranges are reachable. Private and loopback addresses need an entry that names a private
   range; a wide one such as `0.0.0.0/0` does not count. Link-local and cloud metadata addresses are always refused.
 - `/payment/*` also denies `/payment`. A rule without `*` covers only that exact path.
@@ -122,6 +125,7 @@ test, và đưa các đường dẫn nguy hiểm vào `deny_paths`.
 | Agent phá dữ liệu | luật phương thức, `deny_paths`, giới hạn tốc độ | `POST` phá hoại, xem §4 |
 | Agent bịa lỗi | D5, ca đối chứng, model độc lập review ý nghĩa | điều kiện đúng nhưng vô nghĩa về bảo mật |
 | Lộ API key của model | key chỉ ở controller, không vào sandbox | |
+| Dữ liệu của khách tới model họ không đồng ý | `data.models`, kiểm tra trước lần gọi đầu tiên | máy chủ tự dựng nhưng tự chuyển tiếp dữ liệu |
 | Người dùng tự ký cho hệ thống của người khác | D3, D6, xác minh tên miền, header nhận diện | người sửa mã nguồn; code mở không ngăn được |
 | Sửa log sau khi chạy | chuỗi hash, băm cuối được ký | người giữ máy có thể viết lại tất cả, trừ khi đã gửi băm cuối cho khách |
 | Thoát khỏi container | không đặc quyền, bỏ capability, rootfs chỉ đọc | lỗ hổng kernel hoặc Docker |
@@ -175,11 +179,33 @@ Settled while building it:
 - Limits are listed in `README.md`. One run at a time.
 - Evidence: `tests/test_run_docker.py` (end to end) and `tests/in_proxy_image` (the proxy with the real `mitmproxy`).
 
-### M3. Agent
+### M3. Agent (done)
 - Tools: `shell`, `note`, `report_finding`. Budgets for time, steps and spend are checked by the loop.
 - Target content reaches the model marked as data. That helps, but nothing relies on it.
 - **Done when:** a scripted fake model completes a run in the lab end to end; each budget stops a run; the model key
   appears in no container, log or transcript.
+
+Settled while building it:
+- Four models behind one interface (`models/`): a script for tests, self-hosted servers through the chat completions API,
+  the Claude API through its SDK, and the operator's own Claude Code with one `claude -p` call for each step. The loop,
+  the tools and the budgets are our own code for all four.
+- The manifest is asked before a model is contacted, and again when the agent is made (`model_not_allowed`). "Self-hosted"
+  means a loopback or private address, pinned after one lookup, and no model that Ollama runs in its cloud.
+- A step is one call to a model, failed ones included. Before a call its highest possible cost has to fit in what is left;
+  afterwards the real cost is added. A cost that makes no sense counts as everything that was left. For Claude Code there
+  is no upper bound to compute, so its dearest call so far stands in, and steps and time have to hold by themselves.
+- Each call to a model is logged before it is made. The log names steps, tokens and cost, never the model's words. The
+  transcript holds those, and its hash is in the log.
+- The key is taken out of the controller's environment once the client object has it, so no program started later
+  inherits it.
+- Claude Code: its own tools are off, and a run ends (`claude_code_not_confined`) if its first message lists anything but
+  `StructuredOutput`, lists an MCP server or is missing. It gets a short list of environment variables and starts in the
+  root folder, because it tells the model its working folder. It still sends the operating system and the date.
+- No fallback to another model when Claude declines (`model_refused`): that is for the operator to settle with Anthropic.
+- Findings are stored as `unverified`, already with requests, expectation and control as free text. M4 gives them a form
+  that code can replay.
+- Evidence: `tests/test_agent.py` (budgets, key), `tests/test_models.py` (each backend against a stand-in) and
+  `tests/test_run_docker.py` (a scripted run in the lab, end to end).
 
 ### M4. Verification and reports
 - A finding holds requests, expectations and a control. Status: `confirmed`, `not_reproduced` or `unverified`.
@@ -214,4 +240,4 @@ Settled while building it:
 | Tên dự án | `red-totems` | đã chốt 2026-12-22 |
 | Giấy phép | MIT, thay cho AGPL-3.0-only | đã chốt 2026-12-22 |
 | Tên chủ sở hữu | Tuan Anh Tran | trước khi chuyển repo sang public |
-| Model cho M3 | interface chung, chưa chọn | M3 |
+| Model cho M3 | self-hosted (Ollama), Claude API và Claude Code của chính người dùng | đã chốt 2026-12-22 |

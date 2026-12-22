@@ -7,8 +7,18 @@ Installed as dependencies, not copied into this repository. Licences read from e
 | cryptography | Apache-2.0 OR BSD-3-Clause | Ed25519 signatures and key files |
 | cffi, pycparser | MIT-0, BSD-3-Clause | needed by cryptography |
 | tzdata | Apache-2.0 | time zone data on systems without it |
+| anthropic | Apache-2.0 | the Claude API; optional (`claude-api`), and in tests |
+| anyio, docstring-parser, jiter, pydantic, pydantic-core, annotated-types, typing-inspection, truststore | MIT | needed by anthropic |
+| httpx2, httpcore2, idna | BSD-3-Clause | needed by anthropic |
+| h11 | MIT | needed by anthropic |
+| opentelemetry-api | Apache-2.0 | needed by anthropic |
+| sniffio | MIT OR Apache-2.0 | needed by anthropic |
+| typing-extensions | PSF-2.0 | needed by anthropic |
 | pytest | MIT | tests only |
 | hypothesis | MPL-2.0 | tests only |
+
+The Claude Code backend starts a program that the user installed. It is Anthropic's, under their own terms, and is neither
+included nor installed by `red-totems`. The same goes for Ollama and its models.
 
 ## In the container images
 

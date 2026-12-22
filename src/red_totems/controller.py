@@ -3,7 +3,8 @@
 """One run, from the first entry in the audit log to its seal.
 
 The thread that called `execute` does nothing but check whether the run may go on, and renews the lease if so. The
-work happens in another thread. If the checks fail, or hang, the lease is not renewed and the proxy stops.
+work, one command or an agent, happens in another thread. If the checks fail, or hang, the lease is not renewed and
+the proxy stops.
 """
 
 from __future__ import annotations
@@ -32,16 +33,46 @@ SHARED = "shared"  # the part of the run's folder that containers can read; remo
 
 class Containers(Protocol):
     def start(self, on_event: OnEvent, on_end: Callable[[], None]) -> None: ...
-    def run(self, command: str) -> Result: ...
+    def run(self, command: str, seconds: int | None = None) -> Result: ...
     def cut(self) -> None: ...
     def close(self) -> None: ...
+
+
+class Task(Protocol):
+    def work(self, box: Containers, log: AuditLog) -> str:
+        """Returns why it ended. Runs in a thread of its own."""
+
+    def cancel(self) -> None:
+        """Make `work` return soon. May be called more than once, and after `work` has returned."""
+
+
+class Command:
+    """One shell command in the sandbox."""
+
+    def __init__(self, command: str) -> None:
+        self._command = command
+        self.result: Result | None = None
+
+    def work(self, box: Containers, log: AuditLog) -> str:
+        self.result = logged_run(box, log, self._command)
+        return "finished"
+
+    def cancel(self) -> None:
+        pass  # it ends with the sandbox
+
+
+def logged_run(box: Containers, log: AuditLog, command: str, seconds: int | None = None) -> Result:
+    # Only a hash: a command may hold a password.
+    log.append("controller", "command_started", sha256=hashlib.sha256(command.encode()).hexdigest())
+    result = box.run(command, seconds)
+    log.append("controller", "command_ended", exit_code=result.exit_code, bytes=len(result.output))
+    return result
 
 
 @dataclass(frozen=True)
 class Outcome:
     reason: str
     chain: Chain
-    result: Result | None
     problems: tuple[str, ...]
 
 
@@ -55,7 +86,6 @@ class Run:
         self._engagement, self._folder, self._box, self._now, self._clock = engagement, folder, box, now, clock
         self._wake, self._deciding = threading.Event(), threading.Lock()
         self._reason = ""
-        self._result: Result | None = None
         self._problems: list[str] = []
 
     def stop(self, reason: str) -> None:
@@ -64,8 +94,8 @@ class Run:
             self._reason = reason
             self._wake.set()
 
-    def execute(self, command: str, key: Ed25519PrivateKey) -> Outcome:
-        """Run one command in the sandbox, then seal the log with the operator's key."""
+    def execute(self, task: Task, key: Ed25519PrivateKey) -> Outcome:
+        """Do the task, then seal the log with the operator's key."""
         try:
             log = AuditLog(self._folder)
             manifest = self._engagement.manifest
@@ -78,12 +108,13 @@ class Run:
         lease = Lease(lease_folder / "lease")
         for path, mode in ((lease_folder, 0o755), (lease_folder / "lease", 0o644)):
             path.chmod(mode)
-        worker = threading.Thread(target=self._work, args=(log, command), daemon=True)
+        worker = threading.Thread(target=self._work, args=(log, task), daemon=True)
         worker.start()
         try:
             self._supervise(lease)
         finally:
             lease.close()
+            task.cancel()
             self._tidy(self._box.cut)
             self._tidy(self._box.close)  # ends a command that is still running, which the worker waits for
             worker.join(60)
@@ -96,7 +127,7 @@ class Run:
         finally:
             chain = log.close()
         signing.seal_audit(self._folder, chain, key)
-        return Outcome(self._reason, chain, self._result, tuple(self._problems))
+        return Outcome(self._reason, chain, tuple(self._problems))
 
     def _supervise(self, lease: Lease) -> None:
         manifest = self._engagement.manifest
@@ -115,7 +146,7 @@ class Run:
                 self.stop("lease_failed")
             self._wake.wait(RENEW_SECONDS)
 
-    def _work(self, log: AuditLog, command: str) -> None:
+    def _work(self, log: AuditLog, task: Task) -> None:
         def store(event: str, data: dict[str, Any]) -> None:
             try:
                 log.append("proxy", event, **data)
@@ -125,11 +156,7 @@ class Run:
 
         try:
             self._box.start(store, lambda: self.stop("proxy_stopped"))
-            # Only a hash: a command may hold a password.
-            log.append("controller", "command_started", sha256=hashlib.sha256(command.encode()).hexdigest())
-            self._result = self._box.run(command)
-            log.append("controller", "command_ended", exit_code=self._result.exit_code, bytes=len(self._result.output))
-            self.stop("finished")
+            self.stop(task.work(self._box, log))
         except AuditError:
             self.stop("audit_failed")
         except Exception as error:

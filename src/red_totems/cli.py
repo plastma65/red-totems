@@ -9,19 +9,21 @@ import getpass
 import os
 import signal
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from red_totems import __version__, audit, lab, signing
+from red_totems import __version__, audit, lab, models, signing
+from red_totems.agent import FINDINGS, TRANSCRIPT, Agent
 from red_totems.containers import LABEL, remove
-from red_totems.controller import SHARED, Run
+from red_totems.controller import SHARED, Command, Run, Task
 from red_totems.errors import Refused
 from red_totems.labnet import check_targets
-from red_totems.manifest import DAYS, parse
-from red_totems.policy import Policy, check_time
+from red_totems.manifest import DAYS, MODELS, Manifest, parse
+from red_totems.models.self_hosted import DEFAULT_URL
+from red_totems.policy import check_time
 from red_totems.sandbox import Box
 
 
@@ -48,7 +50,7 @@ def sign(options: argparse.Namespace) -> int:
     data = signing.read_manifest(options.manifest)
     manifest = parse(data)
     print(f"you are about to authorize: {manifest.id}")
-    _show([("client", f"{manifest.client} ({manifest.contract})"), ("operator", manifest.operator), *_describe(manifest.policy)])
+    _show([("client", f"{manifest.client} ({manifest.contract})"), ("operator", manifest.operator), *_describe(manifest)])
     if input("Type the engagement id to sign it: ").strip() != manifest.id:
         raise Refused("not_confirmed", "nothing was signed")
     print(f"signed: {signing.sign_manifest(options.manifest, data, _open_key(options.key))}")
@@ -70,7 +72,7 @@ def verify(options: argparse.Namespace) -> int:
         ("signed with", f"{engagement.signer.name}, {engagement.signer.id}"),
         ("operator", manifest.operator),
         ("manifest", f"sha256:{engagement.sha256}"),
-        *_describe(manifest.policy),
+        *_describe(manifest),
         ("allowed now", "no, outside the weekly windows" if check_time(manifest.policy, now) else "yes"),
     ])
     return 0
@@ -81,7 +83,8 @@ def _show(lines: list[tuple[str, str]]) -> None:
         print(f"  {label:<12} {value}")
 
 
-def _describe(policy: Policy) -> list[tuple[str, str]]:
+def _describe(manifest: Manifest) -> list[tuple[str, str]]:
+    policy, limits = manifest.policy, manifest.limits
     lines = [("period", f"{policy.valid_from:%Y-%m-%d %H:%M} to {policy.valid_until:%Y-%m-%d %H:%M} UTC")]
     for window in policy.windows:
         days = " ".join(DAYS[day] for day in sorted(window.days))
@@ -93,6 +96,9 @@ def _describe(policy: Policy) -> list[tuple[str, str]]:
         lines.append(("target", f"{target.host} port {ports}{only}"))
     lines += [("denied", path) for path in policy.deny_paths]
     lines += [("may change", f"{' '.join(sorted(change.methods))} {change.host}{change.path}") for change in policy.state_changes]
+    lines.append(("limits", f"{limits.requests_per_second} requests per second, {limits.minutes} minutes, "
+                            f"{limits.steps} agent steps, {limits.usd} USD"))
+    lines.append(("data goes to", f"models: {', '.join(manifest.models)}"))
     return lines
 
 
@@ -152,9 +158,43 @@ def lab_canary(options: argparse.Namespace) -> int:
 
 
 def run(options: argparse.Namespace) -> int:
+    command = Command(options.command)
+
+    def show(folder: Path) -> None:
+        if command.result:
+            print(_printable(command.result.output))
+            print(f"exit code {command.result.exit_code}" + (", output cut short" if command.result.cut_short else ""))
+    return _execute(options, lambda manifest: lambda folder: command, show)
+
+
+def agent(options: argparse.Namespace) -> int:
+    made: list[Agent] = []
+
+    def choose(manifest: Manifest) -> Callable[[Path], Task]:
+        model = models.choose(manifest, options.model, options.model_url)
+        print(f"model {model.name} ({model.recipient}), at most {manifest.limits.steps} steps, "
+              f"{manifest.limits.minutes} minutes and {manifest.limits.usd} USD")
+
+        def make(folder: Path) -> Task:
+            made.append(Agent(model, manifest, folder, options.goal, lambda text: print(_printable(text.encode(errors="replace")), flush=True)))
+            return made[0]
+        return make
+
+    def show(folder: Path) -> None:
+        print(f"{made[0].steps} steps, about {made[0].usd:.4f} USD, {made[0].findings} unverified findings")
+        for name, content in ((TRANSCRIPT, "what the target answered, passwords included"), (FINDINGS, "the findings")):
+            if (folder / name).exists():
+                print(f"{folder / name} holds {content}")
+    return _execute(options, choose, show)
+
+
+def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[[Path], Task]],
+             show: Callable[[Path], None]) -> int:
+    """`choose` may refuse before anything starts. What it returns makes the task, once the run has a folder."""
     now = datetime.now(timezone.utc)
     engagement = signing.verify_manifest(options.manifest, trust_store(), now)
     check_targets(engagement.manifest.policy)
+    make = choose(engagement.manifest)
     key = _open_key(options.key)
     folder = options.runs / f"{engagement.manifest.id}-{now:%Y%m%dT%H%M%SZ}"
     box = Box(folder / SHARED, engagement.data, lab.authority(home() / "lab"), engagement.manifest.limits.minutes * 60)
@@ -168,10 +208,8 @@ def run(options: argparse.Namespace) -> int:
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: current.stop("stopped_by_operator"))
     print(f"run {folder}", flush=True)
-    outcome = current.execute(options.command, key)
-    if outcome.result:
-        print(_printable(outcome.result.output))
-        print(f"exit code {outcome.result.exit_code}" + (", output cut short" if outcome.result.cut_short else ""))
+    outcome = current.execute(make(folder), key)
+    show(folder)
     for problem in outcome.problems:
         print(f"problem: {_printable(problem.encode())}", file=sys.stderr)
     print(f"ended: {outcome.reason}\n{outcome.chain.entries} entries, sealed\nfinal hash {outcome.chain.head}\n"
@@ -222,6 +260,18 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit log")
     command.add_argument("--runs", type=Path, default=Path("runs"), help="where to keep audit logs (default: runs)")
     command.set_defaults(run_command=run)
+
+    command = commands.add_parser("agent", help="let a model test the lab from inside the sandbox")
+    command.add_argument("manifest", type=Path)
+    command.add_argument("--model", required=True, metavar="KIND[:NAME]",
+                         help=f"{', '.join(MODELS)}, with a model's name after a colon, such as self-hosted:qwen3:4b. "
+                              "The manifest has to allow the kind in `data.models`. "
+                              "`script:FILE` plays actions from a JSON file, for trying the harness without a model")
+    command.add_argument("--model-url", default=DEFAULT_URL, help="the self-hosted server's API (default: %(default)s)")
+    command.add_argument("--goal", default="", help="what to look for, in your own words")
+    command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit log")
+    command.add_argument("--runs", type=Path, default=Path("runs"), help="where to keep runs (default: runs)")
+    command.set_defaults(run_command=agent)
 
     laboratory = commands.add_parser("lab", help="manage the local lab, the only target in this version")
     actions = laboratory.add_subparsers(required=True, metavar="action")

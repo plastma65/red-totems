@@ -24,6 +24,13 @@ def test_the_example_is_valid(example):
     manifest = parse(encode(example))
     assert (manifest.id, manifest.client, manifest.approver) == ("ENG-2027-001", "Công ty TNHH Ví Dụ", "Nguyễn Văn A")
     assert manifest.limits.requests_per_second == 3 and manifest.models == ("self-hosted",)
+    assert manifest.limits.steps == 100  # when it is left out
+
+
+def test_the_steps_and_the_models_can_be_set(example):
+    example["limits"]["steps"], example["data"]["models"] = 7, ["claude-api", "claude-code"]
+    manifest = parse(encode(example))
+    assert manifest.limits.steps == 7 and manifest.models == ("claude-api", "claude-code")
 
 
 @pytest.mark.parametrize("path", [
@@ -68,7 +75,8 @@ def test_a_missing_field_is_refused(example, path):
     ("scope.state_changes.0.methods", []), ("scope.state_changes.0.path", "api"),
     ("limits.requests_per_second", 0), ("limits.requests_per_second", 51), ("limits.requests_per_second", True),
     ("limits.requests_per_second", "3"), ("limits.minutes", 1.5), ("limits.minutes", 0), ("limits.minutes", 1441), ("limits.usd", -1),
-    ("data.models", []), ("data.retention_days", 0), ("emergency", []),
+    ("limits.steps", 0), ("limits.steps", 1001), ("limits.steps", None), ("data.models", []), ("data.models", ["self hosted"]),
+    ("data.models", ["Claude-API"]), ("data.models", ["*"]), ("data.models", [["self-hosted"]]), ("data.retention_days", 0), ("emergency", []),
 ])
 def test_a_wrong_value_is_refused(example, path, value):
     change(example, path, value)

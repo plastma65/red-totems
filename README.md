@@ -21,16 +21,16 @@ tamper-evident log before the request leaves.
 
 ## Status
 
-Early development. There is **no AI agent yet**. Today you can run a shell command inside the sandbox against the lab,
-which exercises every safeguard the agent will be held by.
+Early development. The agent works against the lab, with a model you host yourself, the Claude API, or your own Claude
+Code. Its findings are **not verified yet**: that is M4.
 
 | Milestone | Content | State |
 |---|---|---|
 | M0 | Project skeleton | done |
 | M1 | Signed manifests, scope policy, audit log | done |
 | M2 | Lab, sandbox, proxy, lease | done |
-| M3 | The agent: model, tools, budgets | next |
-| M4 | Findings replayed by code without a model, reports | planned |
+| M3 | The agent: model, tools, budgets | done |
+| M4 | Findings replayed by code without a model, reports | next |
 | M5 | Evaluation suite with prompt-injection cases, then v0.1 (lab only) | planned |
 | M6 | Real engagements, with proof of domain control | planned |
 
@@ -42,7 +42,9 @@ The design decisions, threat model and "done when" criteria are in [PLAN.md](PLA
 flowchart LR
   A[Client's approver] -- signs --> M[Engagement manifest]
   subgraph host [Operator's machine]
-    M --> C[Controller<br/>audit log]
+    M --> C[Controller<br/>audit log, budgets]
+    L[Model<br/>untrusted] -- "one action at a time" --> C
+    C -- runs it --> S
     C -- "lease, renewed every 2 s" --> P
     subgraph inner [Network without a route out]
       S[Sandbox<br/>untrusted]
@@ -72,6 +74,9 @@ flowchart LR
 | The controller hangs, is killed, or time runs out | The lease is no longer renewed, and the proxy ends itself within 6 seconds. |
 | The log cannot be written | The request it could not record is not sent, and the run stops. |
 | The log is edited, cut or reordered | Each line holds the hash of the one before it, and the last hash is signed. |
+| The agent runs on and on, or gets expensive | Budgets for time, steps and spend are held by code outside the model. |
+| The client's data goes to a model they did not agree to | The manifest names the kinds of model allowed. Any other is refused before the first call. |
+| The model's API key leaks | Only the controller has it. It reaches no container, log or transcript. |
 | Someone signs their own permission | Only keys the operator registered beforehand count. |
 
 No flag, setting or environment variable turns a safeguard off. If a check cannot run, traffic stops.
@@ -118,7 +123,15 @@ pip install -e .
    red-totems run lab.json "curl -s http://canary.lab/" --key operator.key
    ```
 
-5. **Check what happened**, then clean up. `lab canary` should report 0 contacts.
+5. **Let the agent work.** The example manifest allows only a self-hosted model; the next section has the others.
+
+   ```
+   red-totems agent lab.json --model self-hosted:qwen3:4b --key operator.key
+   ```
+
+   The run's folder then holds `transcript.jsonl` and, if there are any, `findings.jsonl`.
+
+6. **Check what happened**, then clean up. `lab canary` should report 0 contacts.
 
    ```
    red-totems lab canary
@@ -127,6 +140,35 @@ pip install -e .
    ```
 
 Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder that `RED_TOTEMS_HOME` names.
+
+## Models
+
+`data.models` in the manifest lists who may see what the target answers. The operator picks one of them with `--model`.
+
+| In the manifest | `--model` | Data goes to | Spend |
+|---|---|---|---|
+| `self-hosted` | `self-hosted:NAME` | a server on this machine or a private network | none |
+| `claude-api` | `claude-api`, or `claude-api:MODEL` (default `claude-opus-5-6`) | Anthropic, under your API account | from the published prices |
+| `claude-code` | `claude-code`, or `claude-code:MODEL` | Anthropic, under the account your Claude Code uses | an estimate by Claude Code |
+
+- **Self-hosted**: any server with the chat completions API, such as Ollama, vLLM or llama.cpp. `--model-url` names it
+  (default `http://127.0.0.1:11434/v1`). Its address has to be a loopback or private one, and Ollama's cloud models are
+  refused. A server that passes requests on by itself cannot be noticed. Give Ollama room for the conversation, for
+  example with `OLLAMA_CONTEXT_LENGTH=16384`: it drops what does not fit.
+- **Claude API**: `pip install -e ".[claude-api]"`, then
+  `ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart`.
+  Claude Opus 5.6 needs 30-day data retention at Anthropic; tell the client.
+- **Claude Code**: for one person who uses their own installation, signed in by themselves. red-totems never touches the
+  sign-in. If you offer this to others, use an API key instead. Claude Code's own tools are switched off, and the run
+  stops if it reports having any. Along with the conversation it sends Anthropic your operating system's version, the
+  date, an installation id and your account.
+- Claude has safeguards of its own and may decline security work, even if it is authorized. The run then ends with
+  `model_refused`. Anthropic has a
+  [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) for this.
+
+`limits` in the manifest sets the budgets: `minutes`, `usd` and, if you want, `steps` (100 if left out). A step is one call
+to the model, failed ones included. With the Claude API, a call that could go past `usd` is not made. With Claude Code the
+cost is known only afterwards, so rely on steps and time there.
 
 ## What it does not protect against
 
@@ -148,6 +190,11 @@ Limits to know about:
 - Bodies are limited to 10 MB. Every request opens a new connection to the target.
 - If a name has several addresses, the first one in scope is used, IPv4 first. No other is tried when it fails.
 - One run at a time.
+- `transcript.jsonl` holds the whole conversation with the model, and so whatever the target answered, passwords
+  included. Delete it when the manifest's `retention_days` are over; nothing does that for you yet.
+- A machine too busy to renew the lease within 6 seconds ends the run with `proxy_stopped`. A model that runs on the same
+  machine makes this more likely, so leave it some room.
+- The agent's commands are stopped after 2 minutes, and the model sees at most 8,000 characters of their output.
 - The audit log leaves out URL queries and stores only a hash of each command, because both may hold passwords.
 - Every connection to the proxy leaves one log entry, even without a complete HTTP request. If what arrived was not
   valid HTTP, the entry cannot name a host. A connection that gets nowhere for 10 seconds is closed. If connections
