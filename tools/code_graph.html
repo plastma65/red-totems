@@ -27,6 +27,9 @@
   .pick { background:var(--pick)!important; color:var(--bg) } .in { color:var(--in) } .out { color:var(--out) } .hit { outline:1px solid var(--pick) }
   svg { position:absolute; inset:0; pointer-events:none; overflow:visible }
   path { fill:none; stroke-width:1.6; opacity:.85 } path.likely { stroke-dasharray:5 4 }
+  #net { width:100%; height:100%; min-height:0; display:block; cursor:grab; touch-action:none } #net.over { cursor:pointer }
+  #map, #net { grid-area:2/1 } [hidden] { display:none!important }
+  .views { display:flex; gap:4px } .views button { width:auto; padding:4px 12px; border:1px solid var(--line); border-radius:6px } .views button[aria-pressed=true] { background:var(--pick); color:var(--bg) }
   aside { border-left:1px solid var(--line); overflow:auto; padding:14px 16px }
   aside h2 { font-size:16px; margin:0 0 2px; overflow-wrap:anywhere } aside h3 { font-size:13px; margin:16px 0 4px }
   aside div.unit { overflow-wrap:anywhere; margin-bottom:3px }
@@ -37,10 +40,12 @@
 <body>
 <header>
   <h1>red-totems code map</h1><small id="about"></small>
+  <div class="views" role="group" aria-label="View"><button id="as-nodes" aria-pressed="true">Nodes</button><button id="as-list" aria-pressed="false">List</button></div>
   <input type="search" id="search" placeholder="Find a function or module" aria-label="Find a function or module">
   <span class="key soft"><i style="background:var(--in)"></i>uses the selected one<i style="background:var(--out)"></i>used by the selected one</span>
 </header>
-<div id="map"><div id="rows"><svg id="lines" aria-hidden="true"></svg></div></div>
+<canvas id="net" role="img" aria-label="All functions as nodes, grouped by module. The list view has the same content as buttons."></canvas>
+<div id="map" hidden><div id="rows"><svg id="lines" aria-hidden="true"></svg></div></div>
 <aside id="side"></aside>
 <script>
 "use strict";
@@ -71,7 +76,7 @@ for (const layer of [...new Set(DATA.modules.map(module => module.layer))].sort(
 }
 
 function clear() {
-  picked = ""; byId("lines").replaceChildren(); document.body.classList.remove("dim");
+  picked = ""; paint(); byId("lines").replaceChildren(); document.body.classList.remove("dim");
   for (const button of buttons.values()) button.classList.remove("pick", "in", "out");
 }
 
@@ -81,13 +86,13 @@ function pick(id) {
   document.body.classList.add("dim"); buttons.get(id).classList.add("pick");
   for (const [other] of unit.users) buttons.get(other).classList.add("in");
   for (const other of Object.keys(unit.calls)) buttons.get(other).classList.add("out");
-  draw(); showUnit(unit);
+  draw(); paint(); showUnit(unit);
   history.replaceState(null, "", "#" + id);
 }
 
 function draw() {
   const lines = byId("lines"); lines.replaceChildren();
-  if (!picked) return;
+  if (!picked || byId("map").hidden) return;
   const unit = units.get(picked), origin = byId("rows").getBoundingClientRect();
   const place = id => { const box = buttons.get(id).getBoundingClientRect(); return { left: box.left - origin.left, right: box.right - origin.left, y: box.top - origin.top + box.height / 2 }; };
   const line = (from, to, certain, color) => {
@@ -101,6 +106,117 @@ function draw() {
   for (const [other, certain] of unit.users) line(other, picked, certain, "in");
   for (const [other, certain] of Object.entries(unit.calls)) line(picked, other, certain, "out");
 }
+
+/* --- the node view: one disc for each module, one node for each function --- */
+
+const net = byId("net"), pen = net.getContext("2d"), spots = new Map(), discs = [], view = { x: 0, y: 0, zoom: 1, moved: false };
+let hovered = "", found = new Set();
+
+function place() {
+  const layers = [...new Set(DATA.modules.map(module => module.layer))].sort((a, b) => b - a);
+  let x = 0;
+  for (const layer of layers) {
+    const column = DATA.modules.filter(module => module.layer === layer).map(module => {
+      const members = [...units.values()].filter(unit => unit.module === module.name);
+      return { module, members, radius: 30 * Math.sqrt(members.length) + 26 };
+    });
+    const widest = Math.max(...column.map(disc => disc.radius));
+    let y = -column.reduce((sum, disc) => sum + 2 * disc.radius + 60, 0) / 2;
+    for (const disc of column) {
+      y += 60 + disc.radius;
+      discs.push(Object.assign(disc, { x: x + widest, y, color: `hsl(${DATA.modules.indexOf(disc.module) * 360 / DATA.modules.length} 60% 68%)` }));
+      // Spread like the seeds of a sunflower, the most connected in the middle: nothing overlaps, and it is the same every time.
+      disc.members.sort((a, b) => links(b) - links(a)).forEach((unit, index) => {
+        const distance = 30 * Math.sqrt(index + 0.4), angle = index * 2.39996;
+        spots.set(unit.id, { x: disc.x + distance * Math.cos(angle), y: y + distance * Math.sin(angle), size: 4 + Math.sqrt(links(unit)), disc, unit });
+      });
+      y += disc.radius;
+    }
+    x += 2 * widest + 90;
+  }
+}
+
+function links(unit) { return unit.users.length + Object.keys(unit.calls).length; }
+
+function fit() {
+  const left = Math.min(...discs.map(d => d.x - d.radius)), right = Math.max(...discs.map(d => d.x + d.radius));
+  const top = Math.min(...discs.map(d => d.y - d.radius - 30)), bottom = Math.max(...discs.map(d => d.y + d.radius));
+  view.zoom = Math.min(net.clientWidth / (right - left + 40), net.clientHeight / (bottom - top + 40));
+  view.x = net.clientWidth / 2 - view.zoom * (left + right) / 2; view.y = net.clientHeight / 2 - view.zoom * (top + bottom) / 2;
+}
+
+function paint() {
+  if (net.hidden || !spots.size) return;
+  const ratio = devicePixelRatio || 1, wide = net.clientWidth, high = net.clientHeight, z = view.zoom;
+  if (net.width !== Math.round(wide * ratio) || net.height !== Math.round(high * ratio)) { net.width = Math.round(wide * ratio); net.height = Math.round(high * ratio); }
+  pen.setTransform(ratio, 0, 0, ratio, 0, 0); pen.clearRect(0, 0, wide, high);
+  const at = spot => [view.x + z * spot.x, view.y + z * spot.y];
+  const focus = picked || hovered, unit = units.get(focus), near = new Map();
+  if (unit) { for (const [id] of unit.users) near.set(id, "#7cc4ff"); for (const id of Object.keys(unit.calls)) near.set(id, "#ff6b63"); near.set(focus, "#f2e3cf"); }
+  const lit = id => unit ? near.has(id) : !found.size || found.has(id);
+  for (const disc of discs) {
+    const [x, y] = at(disc);
+    pen.beginPath(); pen.arc(x, y, disc.radius * z, 0, 7); pen.fillStyle = "#221a16"; pen.fill(); pen.strokeStyle = "#43352d"; pen.lineWidth = 1; pen.stroke();
+  }
+  const edge = (from, to, certain, color, width, alpha) => {
+    const [x1, y1] = at(spots.get(from)), [x2, y2] = at(spots.get(to));
+    pen.globalAlpha = alpha; pen.strokeStyle = color; pen.lineWidth = width; pen.setLineDash(certain ? [] : [5, 4]);
+    pen.beginPath(); pen.moveTo(x1, y1); pen.quadraticCurveTo((x1 + x2) / 2 + (y1 - y2) * .12, (y1 + y2) / 2 + (x2 - x1) * .12, x2, y2); pen.stroke();
+  };
+  for (const other of units.values()) for (const [to, certain] of Object.entries(other.calls)) edge(other.id, to, certain, "#b8a593", 1, unit || found.size ? .06 : .24);
+  if (unit) {
+    for (const [id, certain] of unit.users) edge(id, focus, certain, "#7cc4ff", 1.8, .9);
+    for (const [id, certain] of Object.entries(unit.calls)) edge(focus, id, certain, "#ff6b63", 1.8, .9);
+  }
+  pen.setLineDash([]);
+  for (const [id, spot] of spots) {
+    const [x, y] = at(spot);
+    pen.globalAlpha = lit(id) ? 1 : .22; pen.fillStyle = near.get(id) || spot.disc.color;
+    pen.beginPath(); pen.arc(x, y, Math.max(2.5, spot.size * Math.min(z, 1.6)), 0, 7); pen.fill();
+  }
+  pen.textAlign = "center"; pen.lineJoin = "round"; pen.strokeStyle = "#17120f"; pen.lineWidth = 4;
+  const write = (text, x, y, font, color) => { pen.font = font; pen.strokeText(text, x, y); pen.fillStyle = color; pen.fillText(text, x, y); };
+  pen.globalAlpha = 1;
+  for (const [id, spot] of spots) {
+    const [x, y] = at(spot), named = unit || found.size ? lit(id) : false;
+    if (named || (z > 1.5 && !unit && !found.size)) write(spot.unit.name, x, y - spot.size * Math.min(z, 1.6) - 4, "12px Consolas, monospace", near.get(id) || "#f2e3cf");
+  }
+  for (const disc of discs) { const [x, y] = at(disc); write(disc.module.name, x, y - disc.radius * z - 7, "bold 14px Segoe UI, sans-serif", disc.color); }
+}
+
+function under(event) {
+  const box = net.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
+  let best = "", least = 14;
+  for (const [id, spot] of spots) { const far = Math.hypot(view.x + view.zoom * spot.x - x, view.y + view.zoom * spot.y - y); if (far < least) { least = far; best = id; } }
+  return best;
+}
+
+let grip = null;
+net.onpointerdown = event => { grip = { x: event.clientX, y: event.clientY, moved: false }; net.setPointerCapture(event.pointerId); };
+net.onpointermove = event => {
+  if (grip) {
+    const dx = event.clientX - grip.x, dy = event.clientY - grip.y;
+    if (grip.moved || Math.hypot(dx, dy) > 4) { view.x += dx; view.y += dy; grip = { x: event.clientX, y: event.clientY, moved: true }; view.moved = true; paint(); }
+  } else { const id = under(event); if (id !== hovered) { hovered = id; net.classList.toggle("over", id !== ""); net.title = id; paint(); } }
+};
+net.onpointerup = event => { const click = grip && !grip.moved; grip = null; if (click) { const id = under(event); if (id) pick(id); else { clear(); welcome(); } } };
+net.onpointercancel = () => { grip = null; };
+net.onpointerleave = () => { if (hovered) { hovered = ""; paint(); } };
+net.addEventListener("wheel", event => {
+  event.preventDefault();
+  const box = net.getBoundingClientRect(), x = event.clientX - box.left, y = event.clientY - box.top;
+  const zoom = Math.min(5, Math.max(.2, view.zoom * Math.exp(-event.deltaY * .0015))), by = zoom / view.zoom;
+  view.x = x - (x - view.x) * by; view.y = y - (y - view.y) * by; view.zoom = zoom; view.moved = true; paint();
+}, { passive: false });
+net.ondblclick = () => { view.moved = false; fit(); paint(); };
+
+function show(nodes) {
+  net.hidden = !nodes; byId("map").hidden = nodes;
+  byId("as-nodes").setAttribute("aria-pressed", nodes); byId("as-list").setAttribute("aria-pressed", !nodes);
+  draw(); paint();
+}
+byId("as-nodes").onclick = () => show(true);
+byId("as-list").onclick = () => { show(false); if (picked) buttons.get(picked).scrollIntoView({ block: "center", inline: "center" }); };
 
 /* Everything that could notice a change of this unit, however many calls away. */
 function affected(id) {
@@ -147,13 +263,16 @@ function showModule(module) {
 function welcome() {
   const side = byId("side");
   side.replaceChildren(make("h2", "How to read this map"));
-  for (const text of ["Each card is a module. Modules on the left use the ones to their right.",
-    "Click a function to see what uses it, what it uses, which test code calls it, and its source. Escape clears the selection.",
+  for (const text of ["Each node is a function or class, and each circle a module. Modules on the left use the ones to their right. Bigger nodes have more links.",
+    "Turn the wheel to zoom, drag to move, and double-click to see everything again. Names appear when you zoom in. The list view shows all names at once.",
+    "Point at a node to see its links. Click it to see what uses it, what it uses, which test code calls it, and its source. Escape clears the selection.",
     "A dashed line is a likely link: a call on an object whose exact type the map cannot tell. Callbacks that are called through a variable are missing."]) side.append(make("p", text));
 }
 
 byId("search").oninput = event => {
   const text = event.target.value.trim().toLowerCase(); let first = null;
+  found = new Set(text ? [...units.keys()].filter(id => id.toLowerCase().includes(text)) : []);
+  if (picked) { clear(); welcome(); } else paint();
   for (const [id, button] of [...titles, ...buttons]) {
     const hit = text !== "" && id.toLowerCase().includes(text);
     button.classList.toggle("hit", hit); if (hit && !first) first = button;
@@ -162,9 +281,10 @@ byId("search").oninput = event => {
 };
 byId("search").onkeydown = event => { if (event.key === "Enter") document.querySelector(".card .hit")?.click(); };
 document.onkeydown = event => { if (event.key === "Escape") { clear(); welcome(); } };
-addEventListener("resize", draw);
+addEventListener("resize", () => { if (!view.moved) fit(); paint(); draw(); });
+place(); fit(); paint();
 const wanted = decodeURIComponent(location.hash.slice(1));
-if (units.has(wanted)) { pick(wanted); buttons.get(wanted).scrollIntoView({ block: "center" }); } else welcome();
+if (units.has(wanted)) { pick(wanted); } else welcome();
 </script>
 </body>
 </html>
