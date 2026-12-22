@@ -55,14 +55,14 @@ class Lab:
         """`red-totems run` in a process of its own. Its folder is the only one in `runs-<n>`."""
         return self.start_with("run", command, **valid)
 
-    def start_with(self, what, *arguments, environment=None, **valid):
+    def start_with(self, what, *arguments, environment=None, keeps_runs=True, **valid):
         path = self.manifest(**valid)
         runs = self.folder / f"runs-{self.count}"
         # The interpreter itself: on Windows a virtual environment's python.exe only starts another process.
         python = getattr(sys, "_base_executable", None) or sys.executable
         process = subprocess.Popen(
             [python, "-X", "utf8", "-m", "red_totems", what, str(path), "--key", str(self.folder / "operator.key"),
-             "--runs", str(runs), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
+             *(["--runs", str(runs)] if keeps_runs else []), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
             env={**os.environ, **(environment or {}), "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
         process.runs = runs
         return process
