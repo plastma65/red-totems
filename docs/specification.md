@@ -3,7 +3,7 @@
 This document describes red-totems as a whole: what it is for and what it must do, how it is built, with all diagrams, how it
 is used, and what it does not protect against.
 
-It describes the code as it is after milestone M2. Anything that does not exist yet is marked **planned**. If this document
+It describes the code as it is after milestone M3. Anything that does not exist yet is marked **planned**. If this document
 and the code disagree, the code is what runs, and the document has a bug. Why things are the way they are, and what comes
 next, is in [PLAN.md](../PLAN.md).
 
@@ -28,15 +28,17 @@ next, is in [PLAN.md](../PLAN.md).
 red-totems lets an untrusted AI agent test a web application that its owner has agreed to have tested. Code outside the
 agent decides what the agent can reach, and records every decision in a log that shows later changes.
 
-The present version has no agent. An operator runs a shell command in the place where the agent will work, held by the
-same controls. The only allowed target is a local lab.
+The agent is a loop around a language model that the operator chooses: one they host themselves, the Claude API, or their
+own Claude Code. The operator can also run a single shell command in the agent's place, held by the same controls. What the
+agent reports is **not verified yet**. The only allowed target is a local lab.
 
 ### 1.1 How it works
 
 1. The client's approver signs a manifest: which hosts, ports and addresses may be tested, when, how fast, and which paths
    are denied.
 2. The operator, who registered the approver's key beforehand, starts a run.
-3. Commands run in a sandbox whose only way out is a proxy.
+3. The model names one action at a time. The controller checks it, counts what it costs, and runs commands in a sandbox
+   whose only way out is a proxy.
 4. The proxy checks every request against the manifest. Its decision is written to the audit log before anything is sent.
 5. A lease keeps the proxy alive. If the controller stops, hangs or is killed, traffic ends within 6 seconds.
 6. At the end the log is sealed with the operator's key, and its final hash goes to the client.
@@ -46,7 +48,7 @@ same controls. The only allowed target is a local lab.
 | Milestone | Content | State |
 |---|---|---|
 | M0 to M2 | manifests, policy, audit log, lab, sandbox, proxy, lease | done |
-| M3 | the agent: model, tools, budgets | **planned** |
+| M3 | the agent: model, tools, budgets | done |
 | M4 | findings replayed by code without a model, reports | **planned** |
 | M5 | evaluation suite with prompt-injection cases, then v0.1 | **planned** |
 | M6 | real engagements, with proof of domain control | **planned** |
@@ -60,6 +62,11 @@ same controls. The only allowed target is a local lab.
 | Approver | the person on the client's side who signs the manifest |
 | Operator | the person who runs the tool, and seals its log |
 | Controller | the trusted program on the operator's machine |
+| Model | the language model that names the next action; it is not trusted |
+| Agent | the controller's loop that asks the model, checks its answer, carries it out and keeps to the budgets |
+| Step | one call to the model, failed ones included |
+| Finding | a weakness that the model reports. It is unverified until code has replayed it (M4). |
+| Transcript | the file with the whole conversation between the agent and the model |
 | Sandbox | the container in which untrusted commands run |
 | Proxy | the container that is the sandbox's only way out |
 | Lease | a file that the controller keeps renewing; without it the proxy ends |
@@ -79,10 +86,10 @@ Dashed use cases are **planned**.
 | UC4 Check a manifest | operator | what it allows, or the reason it is refused | `verify` |
 | UC5 Start or remove the lab | operator | a fresh lab, or nothing left of it | `lab up`, `lab down` |
 | UC6 Run a command in the sandbox | operator | the command's output and a sealed log | `run` |
-| UC7 Stop a run | operator | traffic ends, and the log is still sealed | Ctrl-C |
+| UC7 Stop a run | operator | the agent and the traffic end, and the log is still sealed | Ctrl-C |
 | UC8 See what reached the canary | operator | a list that should be empty | `lab canary` |
 | UC9 Verify an audit log | reviewer, operator | intact, broken, or never sealed | `audit verify` |
-| UC10 Let an agent test (**planned**, M3) | operator | | |
+| UC10 Let an agent test | operator, with a model | unverified findings, a transcript and a sealed log | `agent` |
 | UC11 Replay findings and report (**planned**, M4) | operator | | |
 
 ## 4. Structure
@@ -105,6 +112,9 @@ flowchart LR
       DNS[dns]
     end
   end
+  MODEL[Model<br/>untrusted, on an own server<br/>or at Anthropic]
+  CLI -- "conversation, with what the target answered" --> MODEL
+  MODEL -- "one action" --> CLI
   CLI -- "docker exec: command" --> BOX
   CLI -- "stdin: configuration, acknowledgements" --> PROXY
   PROXY -- "stdout: events" --> CLI
@@ -117,7 +127,8 @@ flowchart LR
 
 | Part | Trusted | Holds | Can reach |
 |---|---|---|---|
-| Controller, a process of the operator | yes | the operator's key, the trust list, the audit log | Docker, local files |
+| Controller, a process of the operator | yes | the operator's key, the trust list, the audit log, the model's API key | Docker, local files, the chosen model |
+| Model, a server or the operator's Claude Code | **no** | the conversation | nothing here: it only answers |
 | Proxy, one container for each run | yes | the manifest, a CA key made for this run, kept in memory | the run network and the lab network |
 | Sandbox, one container for each run | **no** | the proxy's CA certificate | the proxy only |
 | Lab, three containers | no | throwaway certificates | its own network |
@@ -130,10 +141,13 @@ memory-backed `/tmp`, 512 MB of memory, 256 processes and 2 CPUs.
 
 ### 4.2 Modules
 
-An arrow means "imports". `errors`, which holds the one exception type `Refused`, is left out.
+An arrow means "imports". `errors`, which holds the one exception type `Refused`, is left out. `models` is a package and
+stands for all of its modules.
 
 ```mermaid
 flowchart TD
+  cli --> agent
+  cli --> models
   cli --> controller
   cli --> sandbox
   cli --> lab
@@ -143,6 +157,12 @@ flowchart TD
   cli --> manifest
   cli --> policy
   cli --> containers
+  agent --> controller
+  agent --> models
+  agent --> audit
+  agent --> manifest
+  models --> manifest
+  models --> containers
   controller --> sandbox
   controller --> signing
   controller --> audit
@@ -186,7 +206,13 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `containers` | calls the Docker command line, builds images |
 | `sandbox` | one run's network, proxy and sandbox |
 | `lab` | the lab's network, servers and certificates |
-| `controller` | one run, from the first log entry to the seal |
+| `controller` | one run, from the first log entry to the seal. Its work is a task: one command, or an agent. |
+| `agent` | the loop around the model: tools, budgets, transcript, findings |
+| `models` | the interface to any model, and the choice of one |
+| `models.self_hosted` | a server with the chat completions API, such as Ollama, vLLM or llama.cpp |
+| `models.claude_api` | Claude through Anthropic's SDK, an optional dependency |
+| `models.claude_code` | the operator's own Claude Code, one `claude -p` for each step |
+| `models.scripted` | plays actions from a file, for tests without a model |
 | `cli` | the `red-totems` command |
 
 Images are built on the operator's machine at first use. An image's tag is a hash of its contents, so it is rebuilt when any
@@ -215,6 +241,7 @@ classDiagram
     requests_per_second: float
     minutes: int
     usd: float
+    steps: int
   }
   class Policy {
     valid_from: datetime
@@ -251,6 +278,68 @@ classDiagram
 ```
 
 All of these are frozen: nothing changes a manifest or a policy after it was read.
+
+### 4.4 The model interface
+
+```mermaid
+classDiagram
+  class Task {
+    <<interface>>
+    work(box, log) reason
+    cancel()
+  }
+  class Command {
+    result: Result
+  }
+  class Agent {
+    steps: int
+    findings: int
+    usd: float
+  }
+  class Model {
+    <<interface>>
+    name: str
+    recipient: str
+    most(brief, turns) USD
+    ask(brief, turns, seconds, usd) Reply
+    cancel()
+  }
+  class Brief {
+    rules, task, tools
+  }
+  class Turn {
+    reply, result
+  }
+  class Reply {
+    text, usd, tokens, model
+  }
+  class Action {
+    tool, arguments
+  }
+  Task <|.. Command
+  Task <|.. Agent
+  Agent --> Model : asks
+  Model ..> Brief : gets
+  Model ..> Turn : gets
+  Model ..> Reply : gives
+  Turn *-- Reply
+  Reply *-- "0..1" Action
+  Model <|.. SelfHosted
+  Model <|.. ClaudeApi
+  Model <|.. ClaudeCode
+  Model <|.. Scripted
+```
+
+A model keeps no state here: each call gets the whole conversation so far. `recipient` says who sees the client's data, in
+the words of `data.models`. `most` is the most that the next call can cost. A reply without an action means that the model
+is done.
+
+| Kind | How it is asked | Checked first |
+|---|---|---|
+| `self-hosted` | chat completions over HTTP or HTTPS, without proxy settings or redirects | Every address of the server is a loopback or private one, and Ollama does not run this model in its cloud. A server that passes requests on by itself cannot be noticed. |
+| `claude-api` | Anthropic's SDK, always at `api.anthropic.com` | A price is known for the model, so that its spend can be limited. |
+| `claude-code` | `claude -p`, started again for each step and without a stored session | Claude Code reports no tools and no MCP servers of its own. Otherwise the call is stopped. It gets a short list of environment variables, without keys. |
+| `script:FILE` | not at all: the actions come from a JSON file | The manifest allows `self-hosted`, because nothing leaves the machine. |
 
 ## 5. Sequences
 
@@ -357,6 +446,42 @@ sequenceDiagram
 
 If `ok` does not arrive within 5 seconds, the request is not sent.
 
+### 5.4 One step of the agent
+
+`red-totems agent` runs like [a single command](#52-a-run), except that this step takes the place of `docker exec`, and
+repeats.
+
+```mermaid
+sequenceDiagram
+  participant C as Controller (agent)
+  participant F as Transcript, findings
+  participant L as Audit log
+  participant M as Model
+  participant S as Sandbox
+  C->>C: steps, time and money left?
+  C->>L: model_asked
+  C->>M: rules, task, all turns so far
+  M-->>C: one action, or done
+  C->>L: model_answered (tool, tokens, cost)
+  C->>F: the answer in full
+  C->>C: a known tool with exactly its arguments?
+  alt shell
+    C->>L: command_started (hash only)
+    C->>S: docker exec, at most 2 minutes
+    S-->>C: output and exit code
+    C->>L: command_ended
+  else report_finding
+    C->>F: the finding, unverified
+    C->>L: finding_reported (number only)
+  else note
+    C->>C: nothing to do, the note stays in the conversation
+  end
+  C->>F: the result
+```
+
+`model_asked` is written before the call, so a call that cannot be recorded is not made. The result goes to the model with the
+next call.
+
 ## 6. Activities
 
 ### 6.1 Judging a request
@@ -415,14 +540,20 @@ flowchart TD
 
 | Reason in `run_ended` | Cause |
 |---|---|
-| `finished` | the command ended, whatever its own exit code |
+| `finished` | the command ended, whatever its own exit code, or the model said that it is done |
 | `stopped_by_operator` | Ctrl-C or another stop signal |
 | `time_budget` | `limits.minutes` is used up |
+| `step_budget`, `spend_budget` | `limits.steps` is used up; `limits.usd` is used up, or the next call could go past it |
+| `model_failed` | three calls in a row failed, or one failed in a way that another try would not change |
+| `model_refused` | Claude's own safeguards declined. The harness does not ask again or in other words. |
+| `claude_code_not_confined` | Claude Code could have acted outside the sandbox |
 | `expired`, `outside_window`, `not_yet_valid` | the manifest does not cover the present time |
 | `proxy_stopped` | the proxy ended by itself |
 | `lease_failed` | the lease could not be written |
 | `proxy_failed`, `docker_failed`, `docker_missing` | the containers could not be started |
 | `controller_error` | an unexpected error |
+
+The controller watches `limits.minutes` in the thread that renews the lease, so a model that hangs cannot outlast it.
 
 If the log itself cannot be written, the run stops with `audit_failed`. That reason is shown to the operator but is not in
 the log, which stays without a seal.
@@ -443,6 +574,44 @@ flowchart TD
   G -- yes --> OK
   G -- no --> N([Never sealed, exit code 3])
 ```
+
+### 6.4 The agent's loop
+
+```mermaid
+flowchart TD
+  A([Next step]) --> B{{"Steps, minutes and<br/>money left?"}}
+  B -- no --> E([End: the budget's name])
+  B -- yes --> M{{"Could the next call<br/>go past limits.usd?"}}
+  M -- yes --> E
+  M -- no --> L[Write model_asked]
+  L --> Q[Ask the model]
+  Q -- "no usable answer" --> T{{"Worth another try, and<br/>fewer than 3 in a row?"}}
+  T -- yes --> A
+  T -- no --> F([End: model_failed or<br/>another reason])
+  Q -- answer --> D{{"An action?"}}
+  D -- no --> G([End: finished])
+  D -- yes --> K{{"A known tool, exactly its<br/>arguments, usable text?"}}
+  K -- no --> W[Tell the model why<br/>nothing was done]
+  K -- yes --> R[Carry it out, mark<br/>the output as data]
+  W --> A
+  R --> A
+```
+
+| Tool | Arguments | Effect |
+|---|---|---|
+| `shell` | `command` | runs in the sandbox for at most 120 seconds. The model gets the exit code and the output, of long output the first 6,000 and the last 2,000 characters. |
+| `note` | `text` | none. A note stays in the conversation when a self-hosted model's older results are left out to save room. |
+| `report_finding` | `title`, `requests`, `expected`, `control`, `impact` | one line in `findings.jsonl`, with status `unverified` |
+
+There are no other tools. Each argument is text of 1 to 10,000 characters.
+
+The budgets:
+
+- **Steps.** Every call counts, failed ones too.
+- **Money.** A Claude API call is priced beforehand at the most it can cost, and is not made if that could go past the limit. A
+  call whose answer was lost counts at that price. Claude Code tells its cost only afterwards, as an estimate: rely on steps
+  and time there. A self-hosted model costs 0.
+- **Time.** One call may take 10 minutes, and never longer than the run has left.
 
 ## 7. Requirements
 
@@ -511,7 +680,23 @@ which runs inside the proxy's image.
 | RUN-3 | Codes in a target's answer that would control the terminal are shown, not obeyed. | `test_terminal_control_codes_are_shown_and_not_obeyed` |
 | RUN-4 | Containers that cannot be removed are reported. | `test_containers_that_cannot_be_removed_are_reported` |
 
-### 7.7 Qualities
+### 7.7 Agent
+
+| Id | Requirement | Shown by |
+|---|---|---|
+| AGT-1 | Only a kind of model that the manifest names sees the client's data. Any other is refused before it is contacted. | `test_a_model_the_manifest_does_not_name_is_never_asked`, `test_a_model_the_manifest_does_not_name_is_refused_before_anything_else` |
+| AGT-2 | "Self-hosted" means a loopback or private address, and not Ollama's cloud. | `test_only_an_own_address_counts_as_self_hosted`, `test_one_public_address_among_several_is_enough_to_refuse`, `test_an_ollama_model_that_runs_in_the_cloud_is_refused` |
+| AGT-3 | A run ends when its steps, its money or its time are used up, also if the model hangs. | `test_the_step_budget`, `test_failed_calls_are_steps_too`, `test_the_spend_budget_stops_before_a_call_that_could_pass_it`, `test_failures_cost_money_too`, `test_the_time_budget_stops_a_model_that_hangs` |
+| AGT-4 | The model can use three tools, each with exactly its arguments. Anything else is not done. | `test_a_wrong_action_is_not_done_and_the_model_hears_why` |
+| AGT-5 | A call to the model that cannot be logged is not made. | `test_a_call_that_cannot_be_logged_is_not_made` |
+| AGT-6 | The model's key enters no container, log, transcript or output. | `test_a_scripted_model_completes_a_run_and_its_key_is_nowhere`, `test_the_key_is_in_no_file_of_the_run`, `test_an_allowed_model_is_made_and_its_key_leaves_the_environment` |
+| AGT-7 | Nothing the model says is written to the audit log. | `test_nothing_the_model_says_ends_up_in_the_audit_log` |
+| AGT-8 | Claude Code cannot act on the operator's machine: a call in which it has any other tool is stopped. | `test_claude_code_with_any_other_tool_is_stopped_at_once`, `test_claude_code_gets_neither_keys_nor_the_settings_of_another_session` |
+| AGT-9 | When Claude declines, the run ends. | `test_claude_code_a_refusal_is_final`, `test_claude_failures` |
+| AGT-10 | Output of commands is marked as data, with a word the target cannot know. | `test_what_the_target_said_is_marked_as_data` |
+| AGT-11 | A command that never ends does not hold up the agent. | `test_a_command_that_never_ends_does_not_hold_up_the_agent` |
+
+### 7.8 Qualities
 
 | Id | Requirement |
 |---|---|
@@ -521,15 +706,13 @@ which runs inside the proxy's image.
 | QUA-4 | Python 3.11 or later, on Windows and Linux. Runs need Docker with the `isolated` gateway mode for bridge networks. |
 | QUA-5 | The base images and `mitmproxy` are pinned to exact versions. |
 
-### 7.8 In the manifest, but not enforced yet
+### 7.9 In the manifest, but not enforced yet
 
 These fields are checked for their format and signed, but no code acts on them. Do not rely on them.
 
 | Field | Will be enforced |
 |---|---|
-| `limits.usd` | with the agent, M3 |
-| `data.models` | with the agent, M3 |
-| `data.retention_days` | not scheduled: delete old runs yourself |
+| `data.retention_days` | not scheduled: delete old runs yourself, above all their transcripts |
 | `client.roe_sha256` | not scheduled: compare it with the document yourself |
 
 ## 8. Manifest
@@ -560,8 +743,9 @@ is one line of at most 500 printable characters.
 | `scope.state_changes` | optional: a list of [permitted changes](#permitted-changes) |
 | `limits.requests_per_second` | a number above 0, at most 50 |
 | `limits.minutes` | a whole number from 1 to 1440: how long one run may last |
-| `limits.usd` | a number above 0, at most 10000. **Not enforced yet.** |
-| `data.models` | a list of text, at least one. **Not enforced yet.** |
+| `limits.usd` | a number above 0, at most 10000: what the model may cost in one run |
+| `limits.steps` | optional: a whole number from 1 to 1000, how many calls to the model one run may make. 100 if left out. |
+| `data.models` | who may see what the target answers: a list with at least one of `self-hosted`, `claude-api` and `claude-code` |
 | `data.retention_days` | a whole number from 1 to 3650. **Not enforced yet.** |
 | `emergency` | a list of contacts, at least one, each with `name`, `phone` and optionally `email` |
 
@@ -651,6 +835,7 @@ from the approver by phone or in person, not in the message that brought the key
 | `lab down` | removes the lab, and **every** run's containers on this machine |
 | `lab canary` | lists contacts with the canary |
 | `run <manifest> "<command>" --key <file.key> [--runs <folder>]` | runs one shell command in the sandbox. The key is the operator's, and seals the log. `--runs` is `runs` unless given. |
+| `agent <manifest> --model <kind>[:<name>] --key <file.key> [--goal <text>] [--model-url <url>] [--runs <folder>]` | lets a model test the lab. `--goal` says what to look for. `--model-url` is for a self-hosted server, `http://127.0.0.1:11434/v1` unless given. |
 | `audit verify <run folder> [--head <hash>]` | checks a log and its seal |
 
 ### 9.1 Exit codes
@@ -662,7 +847,8 @@ from the approver by phone or in person, not in the message that brought the key
 | 2 | wrong usage |
 | 3 | `audit verify`: the chain is intact, but the log was never sealed |
 
-`run` gives 0 if the command came to its end, even if the command itself failed. Its own exit code is printed.
+`run` gives 0 if the command came to its end, even if the command itself failed. Its own exit code is printed. `agent` gives 0
+only if the model said that it is done, and 1 if a budget or anything else ended the run.
 
 ### 9.2 Inside the sandbox
 
@@ -676,7 +862,7 @@ sandbox outlives the run.
 |---|---|
 | `~/.red-totems/trust/` | one file for each trusted key |
 | `~/.red-totems/lab/` | the lab's throwaway certificates |
-| `runs/<engagement id>-<start>/` | the audit log and its seal |
+| `runs/<engagement id>-<start>/` | the audit log and its seal; after `agent` also `transcript.jsonl` and, if there are any, `findings.jsonl` |
 
 `RED_TOTEMS_HOME` names another folder instead of `~/.red-totems`. It moves the trust list; it does not switch anything off.
 
@@ -698,6 +884,13 @@ Errors are printed as `refused: <reason>: <detail>`. The reason is stable, the d
 | `key_unreadable`, `passphrase_mismatch` | a key file or its passphrase is wrong |
 | `file_exists`, `cannot_write` | a file is there already, or cannot be written |
 | `no_lab`, `lab_failed` | the lab is not running, or did not start |
+| `model_not_allowed` | `data.models` does not name this kind of model |
+| `unknown_model`, `model_not_found` | there is no such kind or model, or no price is known for it |
+| `model_not_self_hosted` | the server has a public address, or Ollama would run the model in its cloud |
+| `model_url_invalid`, `model_unreachable` | `--model-url` is malformed, or no usable answer comes from there |
+| `no_credentials`, `sdk_missing` | the Claude API has no sign-in, or its SDK is not installed |
+| `claude_code_missing` | there is no `claude` command, or on Windows only the one from npm |
+| `script_unreadable` | the file of `script:FILE` cannot be used |
 | `docker_missing`, `docker_failed` | Docker is not installed, or a Docker command failed |
 | `audit_failed` | the audit log could not be written; the run was stopped |
 | `audit_unreadable`, `audit_broken`, `seal_invalid` | `audit verify` found a problem |
@@ -819,12 +1012,15 @@ The sandbox's main process ends after `limits.minutes` at the latest. `red-totem
 
 ## 11. Audit log
 
-Each run has its own folder, `runs/<engagement id>-<start, UTC>/`, with two files:
+Each run has its own folder, `runs/<engagement id>-<start, UTC>/`, with two files for the log:
 
 | File | Content |
 |---|---|
 | `audit.jsonl` | one JSON object per line, only ever appended to |
 | `audit.seal` | the operator's signature over the finished log |
+
+An agent's run adds `transcript.jsonl`, the whole conversation with the model, and `findings.jsonl`. **The transcript holds
+whatever the target answered, passwords included.** Its hash is in the log, so a later change shows. Nothing deletes it for you.
 
 ### 11.1 Entries
 
@@ -838,7 +1034,7 @@ Each run has its own folder, `runs/<engagement id>-<start, UTC>/`, with two file
 |---|---|
 | `seq` | 0, 1, 2 … |
 | `ts` | when the controller wrote the entry, in UTC |
-| `actor` | `controller` or `proxy`: who reported it. The controller writes all entries. |
+| `actor` | `controller`, `agent` or `proxy`: who reported it. The controller writes all entries. |
 | `event`, `data` | see below |
 | `prev` | the `hash` of the entry before; 64 zeros in the first |
 | `hash` | SHA-256 of the entry without `hash` |
@@ -858,6 +1054,12 @@ entry is flushed to disk before the run continues.
 | `tunnel` | proxy | `allowed`, `reason`, `host`, `port`. For an invalid `CONNECT` also the other fields of `request`. |
 | `connection` | proxy | `allowed`, `reason`; `host` is empty and `port` is 0, because nothing readable arrived |
 | `command_ended` | controller | `exit_code`, `bytes` of output that were kept |
+| `agent_started` | agent | `recipient`, `model`, and the budgets `steps` and `usd` |
+| `model_asked` | agent | `step`, `recipient` |
+| `model_answered` | agent | `step`, `model`, `tool`, `tokens_in`, `tokens_out`, `usd` spent so far |
+| `model_failed` | agent | `step`, `reason`, `usd` spent so far |
+| `finding_reported` | agent | `number`, `step` |
+| `agent_ended` | agent | `steps`, `usd`, `findings`, `transcript_sha256` |
 | `proxy_ended` | proxy | `not_logged` |
 | `run_ended` | controller | `reason` |
 
@@ -875,7 +1077,8 @@ Reading the numbers:
   can still fail, or the lease can end at that moment.
 - `address` is empty if the request was refused before the name was looked up.
 
-Left out on purpose, because they may hold passwords: URL queries, headers, bodies, and the text of commands. A path or a host
+Left out on purpose, because they may hold passwords: URL queries, headers, bodies, the text of commands, and what the model
+said. A tool that does not exist is logged as `unknown`. A path or a host
 can hold a secret too, and is logged. A command that is easy to guess can be found from its hash.
 
 ### 11.3 Seal
@@ -915,7 +1118,8 @@ The log shows what the harness decided. It is not a recording of the traffic.
 
 | Party | Assumed to be able to |
 |---|---|
-| The agent, meaning any command in the sandbox | run any code there, and send any bytes to the proxy |
+| The model, whoever runs it | answer with anything, and follow a target's text instead of its rules |
+| Any command in the sandbox | run any code there, and send any bytes to the proxy |
 | The target | answer with anything, including text that tries to steer the agent |
 | Name servers | give any answer, and another one each time |
 | Whoever writes a manifest | claim any identity and any scope |
@@ -935,13 +1139,18 @@ over another channel.
 | A second request hidden in a body | clear length, no body on `GET`, `HEAD` and `OPTIONS`, one request per connection | several server layers behind the target that disagree about the length of a `POST` |
 | The agent changes or destroys data | `PUT`, `PATCH` and `DELETE` need permission; denied paths; pace | **`POST` can change or delete data** |
 | The agent floods the target or the log | one pace for all entries | |
+| A target's text steers the model | what the model may do is the same whoever steers it: three tools, and all controls here | useless steps, wrong findings, and data sent to targets in scope |
+| The agent runs on, or gets expensive | budgets for steps, money and time, held outside the model | with Claude Code the cost is known only after a call |
+| The client's data goes to a model they did not agree to | `data.models`, checked before the first call; own addresses only for `self-hosted` | a self-hosted server that passes requests on |
+| The model's API key leaks | only the controller has it, and the SDK's address is fixed | |
+| Claude Code acts on the operator's machine | its tools are switched off, and it has to confirm that at each call | flaws in Claude Code |
 | The controller is killed or hangs | the lease ends the proxy | up to 6 seconds of traffic |
 | The log is changed afterwards | hash chain, seal, and the final hash kept by the client | the operator can replace the log if the final hash was not sent |
 | Someone approves their own test | only keys trusted beforehand count | an operator who trusts a key without comparing it |
 | Someone approves a test of a system that is not theirs | only the lab is a target | with M6: proof of domain control. A changed copy of the code cannot be prevented. |
 | The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker |
 | A target's answer attacks the operator's terminal | control characters are shown, not obeyed | |
-| Secrets end up in the log | queries, headers, bodies and commands are left out | secrets in a path or a host name |
+| Secrets end up in the log | queries, headers, bodies, commands and the model's words are left out | secrets in a path or a host name. **The transcript holds everything the target answered.** |
 
 ### 12.4 Limits by design
 
@@ -949,21 +1158,24 @@ over another channel.
 - **A signature is not proof of ownership.** It shows that the holder of a key approved the manifest.
 - **The log is not a recording** of the traffic, and covers only what reached the proxy.
 - **A container is not a virtual machine.**
+- **A finding is a claim by the model** until code has replayed it, which comes with M4.
+- **With Claude, the target's answers go to Anthropic.** The manifest has to allow it. Claude Opus 5.6 needs 30-day data
+  retention there; tell the client.
+- **A model on the same machine can end a run.** If it takes every core, the lease may not be renewed in time. The run then
+  ends with `proxy_stopped`, which is the safe side.
 
-### 12.5 With the agent (planned, M3)
-
-The model's key stays with the controller, and enters no container, log or transcript. What a target returns is marked as
-data for the model. That helps, but nothing relies on it: the controls above hold for any command, whoever wrote it.
+What a target returns is marked as data for the model. That helps, but nothing relies on it: the controls above hold for any
+command, whoever wrote it.
 
 ## 13. Testing
 
 | Set | Command | Needs | Covers |
 |---|---|---|---|
-| Unit | `python -m pytest -m "not docker"` | Python | policy, manifest, signing, audit log, lease, controller with fake containers, command line |
+| Unit | `python -m pytest -m "not docker"` | Python | policy, manifest, signing, audit log, lease, controller and agent with fake containers, each kind of model against a fake server or program, command line |
 | Proxy | `python -m pytest -m docker tests/test_proxy_docker.py` | Docker | the real proxy code with the real `mitmproxy`, in a container without a network |
 | End to end | `python -m pytest -m docker tests/test_run_docker.py` | Docker | whole runs against the lab |
 
-The unit tests use no network, no Docker and no paid model. The end-to-end tests replace a lab that is running and stop every
+The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real model. The end-to-end tests replace a lab that is running and stop every
 other run on the machine. The two Docker sets can run at the same time.
 
 ### 13.1 How safety claims are tested
@@ -979,22 +1191,21 @@ other run on the machine. The two Docker sets can run at the same time.
 
 [The requirements](#7-requirements) name the tests that show them.
 
-### 13.2 Results for commit `4734f22`, 2026-12-22
+### 13.2 Results for commit `566b1ae`, 2026-12-22
 
-Measured on Windows 11 with Docker Desktop, at commit `e20c63c`. The merge `4734f22` differs from it only in the README and
-one image.
+Measured on Windows 11 with Docker Desktop.
 
 | Set | Result |
 |---|---|
-| Unit | 391 passed, 1 skipped (Linux file permissions) |
+| Unit | 526 passed, 1 skipped (Linux file permissions) |
 | Proxy | 133 passed |
-| End to end | 12 passed |
+| End to end | 14 passed |
 
 | After the controller was … | last request reached the app after |
 |---|---|
-| paused | 0.12 s |
-| killed | 0.11 s |
-| stopped by a signal | 1.88 s |
+| paused | 0.08 s |
+| killed | 0.08 s |
+| stopped by a signal | 2.01 s |
 
 These are single measurements, not limits. The limit is 6 seconds.
 
@@ -1006,7 +1217,15 @@ GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.
 - Docker versions other than 29.8.2 and the one on GitHub's Ubuntu machines
 - flaws in Docker, the kernel or `mitmproxy` themselves
 - any target other than the lab, which the code refuses
+- the Claude API with a real key
+- how well any model finds weaknesses, which M5 measures
 - an outside review, which M6 requires
+
+By hand, on 2026-12-22: `qwen3:4b` in Ollama, on a machine without a suitable GPU, took 25 minutes for 3 steps and reported one
+open redirect with weak evidence. The one call to Claude Code was declined by Claude's safeguards, and the run ended with
+`model_refused`. Anthropic has a
+[verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) for approved
+security work.
 
 ## 14. Outside the specification
 

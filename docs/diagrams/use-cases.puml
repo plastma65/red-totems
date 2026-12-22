@@ -10,6 +10,7 @@ skinparam packageStyle rectangle
 actor "Approver\n(client side)" as approver
 actor "Operator\n(runs the test)" as operator
 actor "Reviewer\n(client or auditor)" as reviewer
+actor "Model\n(untrusted)" as model
 
 rectangle "red-totems" {
   usecase "UC1 Make a key pair" as UC1
@@ -23,7 +24,7 @@ rectangle "red-totems" {
   usecase "UC9 Verify an audit log" as UC9
   usecase "Verify the\nsignature and dates" as verify
   usecase "Seal the audit log" as seal
-  usecase "UC10 Let an agent test\n(planned, M3)" as UC10 #line.dashed
+  usecase "UC10 Let an agent test" as UC10
   usecase "UC11 Replay findings\nand report (planned, M4)" as UC11 #line.dashed
 }
 
@@ -39,11 +40,14 @@ operator -- UC8
 operator -- UC10
 operator -- UC11
 UC9 -- reviewer
+UC10 -- model
 operator -- UC9
 
 UC4 ..> verify : <<include>>
 UC6 ..> verify : <<include>>
 UC6 ..> seal : <<include>>
 UC7 ..> UC6 : <<extend>>
-UC10 ..> UC6 : <<extend>>
+UC7 ..> UC10 : <<extend>>
+UC10 ..> verify : <<include>>
+UC10 ..> seal : <<include>>
 @enduml

@@ -50,6 +50,7 @@ class Module:
     text: str
     names: dict[str, str] = field(default_factory=dict)  # a name in this file -> module or "module.unit"
     units: list[Unit] = field(default_factory=list)
+    first: set[str] = field(default_factory=set)  # what it imports as soon as it is loaded, and not only inside a function
 
 
 def load(path: Path, name: str) -> Module:
@@ -59,7 +60,9 @@ def load(path: Path, name: str) -> Module:
         if isinstance(node, ast.ImportFrom) and node.module and node.module.split(".")[0] == PACKAGE:
             for alias in node.names:
                 inside = node.module.removeprefix(PACKAGE).lstrip(".")
-                module.names[alias.asname or alias.name] = f"{inside}.{alias.name}" if inside else alias.name
+                module.names[alias.asname or alias.name] = target = f"{inside}.{alias.name}" if inside else alias.name
+                if node in module.tree.body:
+                    module.first.add(target)
     collect(module, module.tree.body, "")
     return module
 
@@ -187,7 +190,9 @@ class Linker:
 
 
 def graph() -> dict[str, object]:
-    package = [load(path, path.stem) for path in sorted((ROOT / "src" / PACKAGE).glob("*.py")) if not path.stem.startswith("__")]
+    root = ROOT / "src" / PACKAGE
+    package = [load(path, ".".join(path.relative_to(root).with_suffix("").parts).removesuffix(".__init__"))
+               for path in sorted(root.rglob("*.py")) if path.parent != root or not path.stem.startswith("__")]
     tests = [load(path, path.stem) for path in sorted((ROOT / "tests").rglob("*.py"))]
     linker = Linker(package)
     known, modules = linker.known, linker.modules
@@ -195,12 +200,13 @@ def graph() -> dict[str, object]:
         linker.find_types(module)
     for module in package + tests:
         linker.link(module)
-    imports = {module.name: sorted({target.split(".")[0] for target in module.names.values()} & modules - {module.name})
+    imports = {module.name: sorted({owner(target, modules) for target in module.names.values()} & modules - {module.name})
                for module in package}
+    first = {module.name: sorted({owner(target, modules) for target in module.first} & modules - {module.name}) for module in package}
     return {
         "commit": commit(),
         "modules": [{"name": module.name, "path": module.path.relative_to(ROOT).as_posix(), "imports": imports[module.name],
-                     "doc": (ast.get_docstring(module.tree) or "").split("\n\n")[0], "layer": layer(module.name, imports),
+                     "doc": (ast.get_docstring(module.tree) or "").split("\n\n")[0], "layer": layer(module.name, first),
                      "lines": len(module.text.splitlines())} for module in package],
         "units": [{"id": unit.id, "module": unit.module, "name": unit.name, "line": unit.line, "doc": unit.doc,
                    "source": unit.source, "class": isinstance(unit.node, ast.ClassDef), "calls": unit.calls}
@@ -208,6 +214,13 @@ def graph() -> dict[str, object]:
         "tests": [{"name": unit.name, "path": module.path.relative_to(ROOT).as_posix(), "line": unit.line, "calls": unit.calls}
                   for module in tests for unit in module.units if unit.calls],
     }
+
+
+def owner(target: str, modules: set[str]) -> str:
+    """The module that a target such as `models.claude_api.ClaudeApi` is in."""
+    while target and target not in modules:
+        target = target.rpartition(".")[0]
+    return target
 
 
 def layer(name: str, imports: dict[str, list[str]]) -> int:
