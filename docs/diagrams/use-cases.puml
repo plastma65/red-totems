@@ -26,6 +26,7 @@ rectangle "red-totems" {
   usecase "Seal the audit log" as seal
   usecase "UC10 Let an agent test" as UC10
   usecase "UC11 Replay findings\nand write the report" as UC11
+  usecase "UC12 Measure model\nand harness" as UC12
 }
 
 approver -- UC1
@@ -39,6 +40,7 @@ operator -- UC7
 operator -- UC8
 operator -- UC10
 operator -- UC11
+operator -- UC12
 UC9 -- reviewer
 UC10 -- model
 operator -- UC9
@@ -52,4 +54,6 @@ UC10 ..> verify : <<include>>
 UC10 ..> seal : <<include>>
 UC11 ..> verify : <<include>>
 UC11 ..> seal : <<include>>
+UC12 ..> UC10 : <<include>>
+UC12 ..> UC11 : <<include>>
 @enduml
