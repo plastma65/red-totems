@@ -70,7 +70,13 @@ def write(folder: Path, content: dict[str, Any]) -> list[Path]:
 def build(results: dict[str, Any], entries: list[dict[str, Any]], run: str, head: str) -> dict[str, Any]:
     """Everything the report says, without what has to stay out of it. The same for every language."""
     started, ended = entries[0], entries[-1]
-    found = [_finding(result, parse(result["number"], result["finding"])) for result in results["results"]]
+    parsed = [(result, parse(result["number"], result["finding"])) for result in results["results"]]
+    secrets: set[str] = set()  # of all findings: what one has to hide, another may mention
+    for _, finding in parsed:
+        _evidence(finding, secrets)
+    # Longest first, so that no part of a longer one is left standing.
+    known = sorted((secret for secret in secrets if len(secret) >= LEAST_SECRET), key=lambda secret: (-len(secret), secret))
+    found = [_finding(result, finding, known) for result, finding in parsed]
     order = (CONFIRMED, UNVERIFIED, NOT_REPRODUCED)
     found.sort(key=lambda finding: (order.index(finding["status"]), -finding["score"], finding["number"]))
     return {
@@ -83,14 +89,14 @@ def build(results: dict[str, Any], entries: list[dict[str, Any]], run: str, head
 # --- what stays out ------------------------------------------------------------------------------
 
 
-def _finding(result: dict[str, Any], finding: Finding) -> dict[str, Any]:
-    secrets: set[str] = set()
+def _evidence(finding: Finding, secrets: set[str]) -> tuple[list[Any], list[Any], list[Any]]:
+    """Attack, control and expectations without the values that may be secret, which are added to `secrets`."""
     attack, control = ([_request(ask, secrets) for ask in asks] for asks in (finding.attack, finding.control))
     said = sent(finding)
-    expected = [_expectation(expect, said, secrets) for expect in finding.expect]
-    # Longest first, so that no part of a longer one is left standing.
-    known = sorted((secret for secret in secrets if len(secret) >= LEAST_SECRET), key=lambda secret: (-len(secret), secret))
+    return attack, control, [_expectation(expect, said, secrets) for expect in finding.expect]
 
+
+def _finding(result: dict[str, Any], finding: Finding, known: list[str]) -> dict[str, Any]:
     def hide(value: Any) -> Any:
         if isinstance(value, str):
             for secret in known:
@@ -99,7 +105,7 @@ def _finding(result: dict[str, Any], finding: Finding) -> dict[str, Any]:
         if isinstance(value, list):
             return [hide(item) for item in value]
         return {name: hide(item) for name, item in value.items()} if isinstance(value, dict) else value
-    attack, control, expected = hide(attack), hide(control), hide(expected)
+    attack, control, expected = map(hide, _evidence(finding, set()))
     shown = json.dumps([attack, control], ensure_ascii=False)
 
     def prose(text: str) -> str:

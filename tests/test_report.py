@@ -71,6 +71,15 @@ def test_no_secret_gets_into_a_report():
         assert "argon2id" in plain and "CVE-2024-12345" in plain and "<b>xyz</b>" in plain and "UNION" in plain
 
 
+def test_what_one_finding_hides_no_other_one_tells():
+    results = copy.deepcopy(RESULTS)
+    word = "correct-horse-battery"  # nothing about it looks like a secret
+    results["results"][1]["finding"]["attack"][0]["body"] = f"name=admin&password={word}"
+    results["results"][0]["finding"]["impact"] = f"With this one can log in as admin, whose password is {word}."
+    content = json.dumps(report.build(results, ENTRIES, "r", "c" * 64))
+    assert word not in content and "whose password is [hidden]." in content
+
+
 def outside_code(text):
     """What a Markdown reader would treat as text of the report itself. Follows CommonMark's rules for code."""
     kept, fence = [], ""
