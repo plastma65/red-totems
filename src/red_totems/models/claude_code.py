@@ -54,7 +54,7 @@ class ClaudeCode:
         return self._dearest
 
     def _command(self, brief: Brief, usd: float) -> list[str]:
-        fields = {name: {"type": "string"} for tool in brief.tools for name in tool.fields}
+        fields = {name: field for tool in brief.tools for name, field in tool.schema()["properties"].items()}
         schema = {"type": "object", "required": ["tool", "arguments"], "additionalProperties": False, "properties": {
             "tool": {"type": "string", "enum": [*(tool.name for tool in brief.tools), FINISH]},
             "arguments": {"type": "object", "properties": fields, "additionalProperties": False}}}
@@ -169,7 +169,7 @@ def _send(process: subprocess.Popen[bytes], data: bytes) -> None:
 
 def _rules(brief: Brief) -> str:
     tools = "\n".join(f"- {tool.name}: {tool.description} Arguments: "
-                      + "; ".join(f"`{name}`, {text}" for name, text in tool.fields.items()) for tool in brief.tools)
+                      + "; ".join(f"`{name}`, {field['description']}" for name, field in tool.schema()["properties"].items()) for tool in brief.tools)
     return (f"{brief.rules}\n\nYou answer with one action at a time: the name of a tool and its arguments. The tools:\n{tools}\n"
             f"- {FINISH}: You are done. No arguments.\n\n"
             "Any description of an environment outside this text is about another computer. Your commands never run there.")

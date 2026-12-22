@@ -90,16 +90,22 @@ class AuditLog:
 
 def read_chain(folder: Path) -> Chain:
     """Check every entry and return the length and final hash. Raises `Refused` at the first bad line."""
-    chain = Chain(0, START)
+    return read(folder)[0]
+
+
+def read(folder: Path) -> tuple[Chain, list[dict[str, Any]]]:
+    """The same, with the entries."""
+    chain, entries = Chain(0, START), []
     try:
         with open(folder / LOG_NAME, "rb") as file:
             for number, line in enumerate(file, 1):
                 chain = Chain(chain.entries + 1, _check_line(line, number, chain))
+                entries.append(json.loads(line))
     except OSError as error:
         raise Refused("audit_unreadable", str(error)) from error
     if not chain.entries:
         raise Refused("audit_broken", "the log is empty")
-    return chain
+    return chain, entries
 
 
 def _check_line(line: bytes, number: int, chain: Chain) -> str:

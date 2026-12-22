@@ -25,6 +25,7 @@ PROXY_PORT = 8080
 PROXY_MODULES = ("__init__", "errors", "policy", "manifest", "labnet", "lease", "proxy")
 START_SECONDS = 60
 MAX_OUTPUT = 1 << 20
+MAX_JUDGED = 10
 
 OnEvent = Callable[[str, dict[str, Any]], None]
 
@@ -34,6 +35,7 @@ class Result:
     exit_code: int
     output: bytes
     cut_short: bool
+    judged: tuple[tuple[str, dict[str, Any]], ...] = ()  # the first entries that the proxy wrote meanwhile
 
 
 class Box:
@@ -48,6 +50,7 @@ class Box:
         self._messages: deque[str] = deque(maxlen=20)
         self._ready, self._ended = threading.Event(), threading.Event()
         self._ca = ""
+        self._judged: list[tuple[str, dict[str, Any]]] = []
 
     def prepare(self) -> None:
         self._proxy_image = image("proxy", PROXY_MODULES)
@@ -120,6 +123,8 @@ class Box:
                 if message["event"] == "ready":
                     self._ca = message["data"].pop("ca")
                 on_event(message["event"], message["data"])
+                if len(self._judged) < MAX_JUDGED:
+                    self._judged.append((message["event"], message["data"]))
                 self._send(b"ok\n")
                 if message["event"] == "ready":
                     self._ready.set()
@@ -144,6 +149,7 @@ class Box:
 
     def run(self, command: str, seconds: int | None = None) -> Result:
         """Run a shell command in the sandbox. Output beyond the limit is read and dropped."""
+        self._judged = judged = []
         limit = ("timeout", "--kill-after=5", str(seconds)) if seconds else ()
         process = subprocess.Popen(["docker", "exec", f"{self.name}-sandbox", *limit, "sh", "-c", command],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART)
@@ -160,7 +166,7 @@ class Box:
                 dropped = dropped or len(part) > room
         if seconds:
             timer.cancel()
-        return Result(process.wait(), bytes(kept), dropped)
+        return Result(process.wait(), bytes(kept), dropped, tuple(judged))
 
     def cut(self) -> None:
         """Stop all traffic now."""

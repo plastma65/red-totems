@@ -25,7 +25,7 @@ rectangle "red-totems" {
   usecase "Verify the\nsignature and dates" as verify
   usecase "Seal the audit log" as seal
   usecase "UC10 Let an agent test" as UC10
-  usecase "UC11 Replay findings\nand report (planned, M4)" as UC11 #line.dashed
+  usecase "UC11 Replay findings\nand write the report" as UC11
 }
 
 approver -- UC1

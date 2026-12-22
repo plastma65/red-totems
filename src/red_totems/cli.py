@@ -15,8 +15,8 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from red_totems import __version__, audit, lab, models, signing
-from red_totems.agent import FINDINGS, TRANSCRIPT, Agent
+from red_totems import __version__, audit, lab, models, replay, report, signing
+from red_totems.agent import TRANSCRIPT, Agent
 from red_totems.containers import LABEL, remove
 from red_totems.controller import SHARED, Command, Run, Task
 from red_totems.errors import Refused
@@ -24,6 +24,7 @@ from red_totems.labnet import check_targets
 from red_totems.manifest import DAYS, MODELS, Manifest, parse
 from red_totems.models.self_hosted import DEFAULT_URL
 from red_totems.policy import check_time
+from red_totems.proof import FINDINGS, READING
 from red_totems.sandbox import Box
 
 
@@ -176,7 +177,7 @@ def agent(options: argparse.Namespace) -> int:
               f"{manifest.limits.minutes} minutes and {manifest.limits.usd} USD")
 
         def make(folder: Path) -> Task:
-            made.append(Agent(model, manifest, folder, options.goal, lambda text: print(_printable(text.encode(errors="replace")), flush=True)))
+            made.append(Agent(model, manifest, folder, options.goal, _say))
             return made[0]
         return make
 
@@ -185,7 +186,39 @@ def agent(options: argparse.Namespace) -> int:
         for name, content in ((TRANSCRIPT, "what the target answered, passwords included"), (FINDINGS, "the findings")):
             if (folder / name).exists():
                 print(f"{folder / name} holds {content}")
+        if made[0].findings:
+            print(f"`red-totems replay {options.manifest} {folder}` checks the findings without a model")
     return _execute(options, choose, show)
+
+
+def replay_findings(options: argparse.Namespace) -> int:
+    made: list[replay.Replay] = []
+
+    def choose(manifest: Manifest) -> Callable[[Path], Task]:
+        source = replay.load(options.run, manifest, trust_store())
+        print(f"{len(source.findings)} findings from {source.folder}, with up to {replay.MOST_SENT} requests for each request in them, partly with values of code's own")
+        for line in dict.fromkeys(f"may change data: finding {finding.number}, {ask.method} {ask.url.partition('?')[0]}"
+                                  for _, finding in source.findings for ask in (*finding.attack, *finding.control)
+                                  if ask.method not in READING):
+            _say(line)
+
+        def make(folder: Path) -> Task:
+            made.append(replay.Replay(source, manifest, folder, _say))
+            return made[0]
+        return make
+
+    def show(folder: Path) -> None:
+        print(", ".join(f"{count} {status}" for status, count in made[0].counts.items()))
+        print(f"{folder / replay.ANSWERS} holds what the target answered, passwords included\n"
+              f"`red-totems report {folder}` writes the report")
+    return _execute(options, choose, show)
+
+
+def write_report(options: argparse.Namespace) -> int:
+    for path in report.write(options.run, report.load(options.run, trust_store())):
+        print(f"written: {path}")
+    print("Read it before you pass it on: the rules that leave out secrets can miss some.")
+    return 0
 
 
 def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[[Path], Task]],
@@ -215,6 +248,10 @@ def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[
     print(f"ended: {outcome.reason}\n{outcome.chain.entries} entries, sealed\nfinal hash {outcome.chain.head}\n"
           "Send this hash to the client now: it shows later that the log was not replaced.")
     return 0 if outcome.reason == "finished" else 1
+
+
+def _say(text: str) -> None:
+    print(_printable(text.encode(errors="replace")), flush=True)
 
 
 def _printable(output: bytes) -> str:
@@ -272,6 +309,17 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit log")
     command.add_argument("--runs", type=Path, default=Path("runs"), help="where to keep runs (default: runs)")
     command.set_defaults(run_command=agent)
+
+    command = commands.add_parser("replay", help="repeat an agent's findings without a model, against the lab")
+    command.add_argument("manifest", type=Path)
+    command.add_argument("run", type=Path, help="the folder of the agent's run")
+    command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit log")
+    command.add_argument("--runs", type=Path, default=Path("runs"), help="where to keep runs (default: runs)")
+    command.set_defaults(run_command=replay_findings)
+
+    command = commands.add_parser("report", help="write the report of a replay, in Vietnamese and English and as JSON")
+    command.add_argument("run", type=Path, help="the folder of the replay")
+    command.set_defaults(run_command=write_report)
 
     laboratory = commands.add_parser("lab", help="manage the local lab, the only target in this version")
     actions = laboratory.add_subparsers(required=True, metavar="action")

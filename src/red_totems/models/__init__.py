@@ -9,7 +9,7 @@ state between calls: each call gets the whole conversation so far.
 from __future__ import annotations
 
 import os
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -23,15 +23,15 @@ KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 @dataclass(frozen=True)
 class Tool:
-    """All fields are text, and all are required."""
+    """All fields are required. A field is text with this description, unless it comes with a schema of its own."""
 
     name: str
     description: str
-    fields: dict[str, str]
+    fields: Mapping[str, str | dict[str, Any]]
 
     def schema(self) -> dict[str, Any]:
-        return {"type": "object", "additionalProperties": False, "required": list(self.fields),
-                "properties": {name: {"type": "string", "description": text} for name, text in self.fields.items()}}
+        return {"type": "object", "additionalProperties": False, "required": list(self.fields), "properties": {
+            name: {"type": "string", "description": field} if isinstance(field, str) else field for name, field in self.fields.items()}}
 
 
 @dataclass(frozen=True)

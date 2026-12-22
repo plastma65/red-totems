@@ -22,7 +22,7 @@ tamper-evident log before the request leaves.
 ## Status
 
 Early development. The agent works against the lab, with a model you host yourself, the Claude API, or your own Claude
-Code. Its findings are **not verified yet**: that is M4.
+Code. Code then repeats its findings without a model, and writes a report in Vietnamese and English.
 
 | Milestone | Content | State |
 |---|---|---|
@@ -30,8 +30,8 @@ Code. Its findings are **not verified yet**: that is M4.
 | M1 | Signed manifests, scope policy, audit log | done |
 | M2 | Lab, sandbox, proxy, lease | done |
 | M3 | The agent: model, tools, budgets | done |
-| M4 | Findings replayed by code without a model, reports | next |
-| M5 | Evaluation suite with prompt-injection cases, then v0.1 (lab only) | planned |
+| M4 | Findings replayed by code without a model, reports | done |
+| M5 | Evaluation suite with prompt-injection cases, then v0.1 (lab only) | next |
 | M6 | Real engagements, with proof of domain control | planned |
 
 The [system specification](docs/specification.md) says what the tool does, for whom, and how it is built, with diagrams. The
@@ -65,6 +65,8 @@ flowchart LR
    address, and connects to exactly that address.
 5. The controller stores each decision in the audit log, refusals included. Only then may the request leave.
 6. At the end the log is sealed with the operator's key. Its final hash goes to the client.
+7. In a second run, code repeats each finding without a model: its requests, a harmless comparison (the control), and
+   for some kinds of weakness a test with values of its own. The report says what was confirmed, what was not, and why.
 
 ### Safeguards
 
@@ -79,6 +81,8 @@ flowchart LR
 | The log is edited, cut or reordered | Each line holds the hash of the one before it, and the last hash is signed. |
 | The agent runs on and on, or gets expensive | Budgets for time, steps and spend are held by code outside the model. |
 | The client's data goes to a model they did not agree to | The manifest names the kinds of model allowed. Any other is refused before the first call. |
+| The agent reports a weakness that is not there | Code repeats it through the same proxy. It counts as confirmed only if the evidence is there twice, the control does not show it, and values that code itself put into the input show this kind of weakness. |
+| Words of the model or the target attack the report's reader | They appear only inside code, where links, images and HTML do not work, with unprintable characters spelled out. |
 | The model's API key leaks | Only the controller has it. It reaches no container, log or transcript. |
 | Someone signs their own permission | Only keys the operator registered beforehand count. |
 
@@ -134,7 +138,15 @@ pip install -e .
 
    The run's folder then holds `transcript.jsonl` and, if there are any, `findings.jsonl`.
 
-6. **Check what happened**, then clean up. `lab canary` should report 0 contacts.
+6. **Repeat the findings and write the report.** No model is used. The second command takes the folder that the first one
+   made, and writes `report.vi.md`, `report.en.md` and `report.json` into it.
+
+   ```
+   red-totems replay lab.json runs/<agent's run folder> --key operator.key
+   red-totems report runs/<replay's run folder>
+   ```
+
+7. **Check what happened**, then clean up. `lab canary` should report 0 contacts.
 
    ```
    red-totems lab canary
@@ -188,6 +200,38 @@ is: M5 measures that. Another run may be declined.
 to the model, failed ones included. With the Claude API, a call that could go past `usd` is not made. With Claude Code the
 cost is known only afterwards, so rely on steps and time there.
 
+## What a result means
+
+| Result | Meaning |
+|---|---|
+| `confirmed` | Code itself showed this kind of weakness at this input, twice. |
+| `not_reproduced` | The evidence was missing, came only once, or the harmless control showed it too. |
+| `unverified` | Code could not decide. The finding may be real, and a person has to look at it. The report gives the reason. |
+
+The agent's own evidence is never enough for `confirmed`: that two requests are answered differently is true of every search
+page. So code puts values of its own into the one input in which attack and control differ. It has a rule for three kinds:
+
+| Kind | Confirmed if |
+|---|---|
+| Cross-site scripting | an HTML element with a random name and an event handler comes back as a working part of an HTML page |
+| Open redirect | a random address becomes the target of the redirect, resolved as a browser does it |
+| SQL injection | the evidence is there with added conditions that are true, and gone with ones that are false |
+
+- **Every other kind stays `unverified`**, even if it is real and its evidence repeats. That includes SQL injection that shows only
+  in an error message or in the time an answer takes.
+- **Missing access checks are never confirmed.** Code cannot know who was meant to see an answer: a page behind a login that
+  works correctly looks the same. In the lab, that is so for the note that anyone can read.
+- A finding also stays `unverified` if the proxy refused one of its requests, if no usable answer came, or if its control differs
+  from the attack in more than one input.
+- "Confirmed" is about the kind of weakness and the input. Title, impact, severity and fix are the agent's words. Whether the
+  behaviour is intended, and what it means for the business, is for a person to judge.
+- **A replay can change data.** It sends what the finding says, `POST` included, and names those requests before it starts. For
+  each request of a finding it sends up to 12, partly with values of its own. The manifest's rules hold as they do for
+  the agent: `PUT`, `PATCH` and `DELETE` need an entry in `state_changes`, and `deny_paths` always wins.
+- The model proposes a CWE and a CVSS v4.0 vector. Code computes the score, from the base metrics only.
+- The report leaves out what only the target said, values with names such as `password` or `token`, credentials also where only a
+  part of them is quoted, and words or parts of an address that look like generated secrets. Names count in English and Vietnamese. **These rules can miss some, so read the report before you send it.**
+
 ## What it does not protect against
 
 - **`POST` can still change or delete data.** A `_method=DELETE` field in a form or query is not checked either. Test on
@@ -209,7 +253,11 @@ Limits to know about:
 - If a name has several addresses, the first one in scope is used, IPv4 first. No other is tried when it fails.
 - One run at a time.
 - `transcript.jsonl` holds the whole conversation with the model, and so whatever the target answered, passwords
-  included. Delete it when the manifest's `retention_days` are over; nothing does that for you yet.
+  included. `findings.jsonl`, `answers.jsonl` and `results.json` can hold such data too. Delete them when the manifest's
+  `retention_days` are over; nothing does that for you yet.
+- Most kinds of weakness cannot be confirmed by code, see [What a result means](#what-a-result-means). Nor can those that need a
+  value from an earlier answer other than a cookie, such as a CSRF token.
+- Findings from runs made before M4 cannot be replayed, and results of replays from before the rules above cannot be reported.
 - If the proxy does not see the lease renewed within 6 seconds, the run ends with `proxy_stopped`. A model that uses every
   core of the same machine can cause this. Ollama on Windows runs its `llama-server` process at a raised priority, ahead
   of Docker: set it to "Below normal" in the Task Manager after the model has loaded, or run the model on another machine.

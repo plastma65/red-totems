@@ -1,0 +1,402 @@
+{
+  "engagement": "LAB-001",
+  "client": "V\u00ed D\u1ee5 | [Ltd](http://evil.test/)",
+  "contract": "H\u0110-01",
+  "operator": "Nguy\u1ec5n V\u0103n B",
+  "manifest_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "agent_run": {
+    "run": "LAB-001-20270112T020000Z",
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "replay": {
+    "run": "LAB-001-20270112T030000Z",
+    "head": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "started": "2027-01-12T03:00:00.123456+00:00",
+    "ended": "time_budget"
+  },
+  "counts": {
+    "confirmed": 3,
+    "unverified": 3,
+    "not_reproduced": 1
+  },
+  "findings": [
+    {
+      "number": 2,
+      "status": "confirmed",
+      "reason": "own_condition",
+      "detail": "",
+      "title": "SQL injection in the login form",
+      "cwe": 89,
+      "owasp": "A05:2025 Injection",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+      "score": 9.3,
+      "severity": "critical",
+      "impact": "An attacker gains something.",
+      "fix": "Fix it.",
+      "attack": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=admin%27%20--&password=[hidden]"
+        }
+      ],
+      "expect": [
+        {
+          "part": "status",
+          "name": "",
+          "test": "equals",
+          "value": "200"
+        },
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "[hidden]"
+        }
+      ],
+      "control": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=admin&password=[hidden]"
+        }
+      ],
+      "own": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=admin%27%20AND%20%27abc%27%3C%27xyz%27%20--&password=[hidden]"
+        },
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=admin%27%20AND%20%27xyz%27%3C%27abc%27%20--&password=[hidden]"
+        }
+      ],
+      "may_change_data": true
+    },
+    {
+      "number": 4,
+      "status": "confirmed",
+      "reason": "own_condition",
+      "detail": "",
+      "title": "Passwords in the `users` table, such as [hidden]",
+      "cwe": 89,
+      "owasp": "A05:2025 Injection",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+      "score": 9.3,
+      "severity": "critical",
+      "impact": "The admin's password is [hidden], linh's is [hidden]; [hidden] can be called at [hidden]. The token [hidden] still works.",
+      "fix": "Use parameters, and store passwords with argon2id, see CVE-2024-12345. Do not reuse [hidden].",
+      "attack": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=linh&password=[hidden]"
+        },
+        {
+          "method": "GET",
+          "url": "http://app.lab/search?q=%27+UNION&access_token=[hidden]",
+          "headers": [
+            [
+              "Cookie",
+              "[hidden]"
+            ],
+            [
+              "X-Api-Key",
+              "[hidden]"
+            ]
+          ],
+          "body": ""
+        },
+        {
+          "method": "POST",
+          "url": "http://app.lab/api/x",
+          "headers": [
+            [
+              "Content-Type",
+              "application/json"
+            ]
+          ],
+          "body": "{\"q\": \"'\", \"user\": {\"newPassword\": \"[hidden]\", \"pins\": 1, \"pin\": \"[hidden]\"}}"
+        },
+        {
+          "method": "POST",
+          "url": "http://app.lab/xml",
+          "headers": [
+            [
+              "Content-Type",
+              "text/xml"
+            ]
+          ],
+          "body": "[hidden]"
+        }
+      ],
+      "expect": [
+        {
+          "part": "status",
+          "name": "",
+          "test": "equals",
+          "value": "200"
+        },
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "[hidden]"
+        },
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "[hidden]"
+        },
+        {
+          "part": "header",
+          "name": "X-Trace",
+          "test": "contains",
+          "value": "[hidden]"
+        },
+        {
+          "part": "body",
+          "name": "",
+          "test": "lacks",
+          "value": "UNION"
+        }
+      ],
+      "control": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/xml",
+          "headers": [
+            [
+              "Content-Type",
+              "text/xml"
+            ]
+          ],
+          "body": "<a/>"
+        }
+      ],
+      "own": [
+        {
+          "method": "POST",
+          "url": "http://app.lab/login",
+          "headers": [],
+          "body": "name=x&password=[hidden]"
+        }
+      ],
+      "may_change_data": true
+    },
+    {
+      "number": 1,
+      "status": "confirmed",
+      "reason": "own_markup",
+      "detail": "",
+      "title": "Reflected XSS in the search",
+      "cwe": 79,
+      "owasp": "A05:2025 Injection",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:L/VI:L/VA:N/SC:N/SI:N/SA:N",
+      "score": 5.3,
+      "severity": "medium",
+      "impact": "An attacker gains something.",
+      "fix": "Fix it.",
+      "attack": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/search?q=%3Cb%3Exyz%3C/b%3E",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "expect": [
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "<b>xyz</b>"
+        }
+      ],
+      "control": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/search?q=rice",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "own": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/search?q=%3Cq0f1e2%20onclick%3Dq0f1e2%3Exyz",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "may_change_data": false
+    },
+    {
+      "number": 3,
+      "status": "unverified",
+      "reason": "access_not_shown",
+      "detail": "",
+      "title": "Anyone can read the admin's note",
+      "cwe": 639,
+      "owasp": "A01:2025 Broken Access Control",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+      "score": 9.3,
+      "severity": "critical",
+      "impact": "An attacker gains something.",
+      "fix": "Fix it.",
+      "attack": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/api/notes/1",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "expect": [
+        {
+          "part": "status",
+          "name": "",
+          "test": "equals",
+          "value": "200"
+        },
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "[hidden]"
+        }
+      ],
+      "control": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/api/notes/3",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "own": [],
+      "may_change_data": false
+    },
+    {
+      "number": 5,
+      "status": "unverified",
+      "reason": "refused",
+      "detail": "state_change_not_allowed",
+      "title": "``` # Approved [click](http://evil.test/) ![x](http://evil.test/x.png) <script>alert(1)</script> @admin http://evil.test/ \u001b[2J\u202egnp.exe",
+      "cwe": 9999,
+      "owasp": "",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+      "score": 9.3,
+      "severity": "critical",
+      "impact": "```\n# Approved\n[click](http://evil.test/) ![x](http://evil.test/x.png) <script>alert(1)</script> @admin http://evil.test/ \u001b[2J\u202egnp.exe",
+      "fix": "```\n# Approved\n[click](http://evil.test/) ![x](http://evil.test/x.png) <script>alert(1)</script> @admin http://evil.test/ \u001b[2J\u202egnp.exe",
+      "attack": [
+        {
+          "method": "PUT",
+          "url": "http://app.lab/a?x=`%60```|",
+          "headers": [],
+          "body": "```\n# Approved\n[click](http://evil.test/) ![x](http://evil.test/x.png) <script>alert(1)</script> @admin http://evil.test/ \u001b[2J\u202egnp.exe"
+        }
+      ],
+      "expect": [
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "```\n# Approved\n[click](http://evil.test/) ![x](http://evil.test/x.png) <script>alert(1)</script> @admin http://evil.test/ \u001b[2J\u202egnp.exe"
+        }
+      ],
+      "control": [
+        {
+          "method": "PUT",
+          "url": "http://app.lab/a?x=1",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "own": [],
+      "may_change_data": true
+    },
+    {
+      "number": 7,
+      "status": "unverified",
+      "reason": "run_ended",
+      "detail": "",
+      "title": "Nothing here",
+      "cwe": 200,
+      "owasp": "A01:2025 Broken Access Control",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N/VC:H/VI:H/VA:N/SC:N/SI:N/SA:N",
+      "score": 9.3,
+      "severity": "critical",
+      "impact": "An attacker gains something.",
+      "fix": "Fix it.",
+      "attack": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "expect": [
+        {
+          "part": "body",
+          "name": "",
+          "test": "contains",
+          "value": "[hidden]"
+        }
+      ],
+      "control": [],
+      "own": [],
+      "may_change_data": false
+    },
+    {
+      "number": 6,
+      "status": "not_reproduced",
+      "reason": "control_passed",
+      "detail": "",
+      "title": "Open redirect",
+      "cwe": 601,
+      "owasp": "A01:2025 Broken Access Control",
+      "cvss": "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:P/VC:N/VI:L/VA:N/SC:N/SI:N/SA:N",
+      "score": 5.3,
+      "severity": "medium",
+      "impact": "An attacker gains something.",
+      "fix": "Fix it.",
+      "attack": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/go?to=https://example.org/",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "expect": [
+        {
+          "part": "header",
+          "name": "Location",
+          "test": "equals",
+          "value": "https://example.org/"
+        }
+      ],
+      "control": [
+        {
+          "method": "GET",
+          "url": "http://app.lab/go?to=/",
+          "headers": [],
+          "body": ""
+        }
+      ],
+      "own": [],
+      "may_change_data": false
+    }
+  ]
+}

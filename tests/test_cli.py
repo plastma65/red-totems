@@ -108,9 +108,9 @@ def test_audit_verify(tmp_path, capsys):
     assert main(["audit", "verify", "."]) == 1
 
 
-@pytest.mark.parametrize("wanted, reason", [("claude-api", "model_not_allowed"), ("claude-code", "model_not_allowed"),
-                                            ("something", "unknown_model"), ("script:no.json", "script_unreadable")])
-def test_an_agent_whose_model_is_refused_starts_nothing(tmp_path, capsys, monkeypatch, wanted, reason):
+@pytest.fixture
+def lab_manifest(tmp_path):
+    """The lab example, signed by a trusted key."""
     content = json.loads((Path(__file__).parents[1] / "examples" / "lab.example.json").read_text(encoding="utf-8"))
     fingerprint = signing.generate(tmp_path / "k", "")
     assert main(["trust", "add", "k.pub", "--name", "K", "--fingerprint", fingerprint]) == 0
@@ -120,6 +120,25 @@ def test_an_agent_whose_model_is_refused_starts_nothing(tmp_path, capsys, monkey
     data = encode(content)
     Path("lab.json").write_bytes(data)
     signing.sign_manifest(Path("lab.json"), data, signing.load_private(tmp_path / "k.key"))
+
+
+def test_a_replay_of_something_else_starts_nothing(tmp_path, capsys, monkeypatch, lab_manifest):
+    (tmp_path / "old").mkdir()
+    log = AuditLog(tmp_path / "old")
+    log.append("controller", "run_started", engagement="LAB-001")
+    log.close()
+    monkeypatch.setattr("subprocess.Popen", None)
+    monkeypatch.setattr("subprocess.run", None)
+    for folder, reason in (("nothing", "audit_unreadable"), ("old", "not_sealed")):
+        assert main(["replay", "lab.json", folder, "--key", "k.key"]) == 1
+        assert reason in capsys.readouterr().err and not Path("runs").exists()
+        assert main(["report", folder]) == 1
+        assert reason in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("wanted, reason", [("claude-api", "model_not_allowed"), ("claude-code", "model_not_allowed"),
+                                            ("something", "unknown_model"), ("script:no.json", "script_unreadable")])
+def test_an_agent_whose_model_is_refused_starts_nothing(capsys, monkeypatch, lab_manifest, wanted, reason):
     monkeypatch.setattr("subprocess.Popen", None)
     monkeypatch.setattr("subprocess.run", None)
     assert main(["agent", "lab.json", "--model", wanted, "--key", "k.key"]) == 1
