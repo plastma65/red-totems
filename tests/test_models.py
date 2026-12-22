@@ -171,15 +171,17 @@ def test_self_hosted_a_slow_answer_is_given_up(server, small):
 
 
 def test_self_hosted_a_cancelled_call_tells_the_server(server, small):
-    waited = []
+    waited, noticed = [], threading.Event()
 
     def answer(handler):
         threading.Timer(0.3, small.cancel).start()
         handler.connection.settimeout(5)
         started = time.monotonic()
         waited.append((handler.connection.recv(1), time.monotonic() - started))
+        noticed.set()
     server.answers.append(answer)
     failure(small, seconds=30)
+    assert noticed.wait(10)  # the call may return before the server's thread has got this far
     assert waited[0][0] == b"" and waited[0][1] < 3
 
 
@@ -406,8 +408,13 @@ def test_claude_code_that_hangs_is_ended(program):
 
 def test_claude_code_can_be_cancelled(program):
     model = program.says(INIT, 30)
-    threading.Timer(1, model.cancel).start()
+
+    def cancel():
+        while not (program.folder / "seen.json").exists() and time.monotonic() - started < 5:
+            time.sleep(0.05)  # before it runs there is nothing to cancel
+        model.cancel()
     started = time.monotonic()
+    threading.Thread(target=cancel, daemon=True).start()
     failure(model, seconds=60)
     assert time.monotonic() - started < 10
 
