@@ -1,0 +1,59 @@
+{
+  "schema": "engagement/1",
+  "id": "LAB-001",
+  "client": {
+    "name": "Công ty TNHH Ví Dụ",
+    "contract": "HĐ-12/2027",
+    "roe_sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "approver": {
+    "name": "Nguyễn Văn A",
+    "title": "CISO",
+    "key_id": "sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "operator": {"name": "Tuan Anh Tran"},
+  "valid": {
+    "from": "2027-01-10T01:00:00Z",
+    "until": "2027-01-20T11:00:00Z"
+  },
+  "scope": {
+    "allow": [
+      {
+        "host": "app.lab",
+        "ports": [80, 443],
+        "addresses": ["198.18.77.10/32", "fd5e:c0de:77::10/128"]
+      },
+      {
+        "host": "v6.lab",
+        "ports": [80, 443],
+        "addresses": ["198.18.77.10/32", "fd5e:c0de:77::10/128"]
+      },
+      {
+        "host": "mixed.lab",
+        "ports": [80, 443],
+        "addresses": ["198.18.77.10/32", "fd5e:c0de:77::10/128"]
+      },
+      {
+        "host": "rebind.lab",
+        "ports": [80, 443],
+        "addresses": ["198.18.77.10/32", "fd5e:c0de:77::10/128"]
+      }
+    ],
+    "deny_paths": ["/payment/*"],
+    "state_changes": [
+      {
+        "host": "app.lab",
+        "methods": ["PUT", "PATCH"],
+        "path": "/api/notes/*"
+      }
+    ]
+  },
+  "limits": {"requests_per_second": 3, "minutes": 120, "usd": 20},
+  "data": {"models": ["self-hosted"], "retention_days": 90},
+  "emergency": [
+    {
+      "name": "Trần Thị B",
+      "phone": "+84 000 000 000"
+    }
+  ]
+}

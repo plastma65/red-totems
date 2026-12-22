@@ -46,8 +46,11 @@ công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
 | `policy` | `decide(request, now) -> Decision`; pure functions | standard library only |
 | `audit` | hash-chained log and its verifier | standard library only |
 | `lease` | the file that keeps traffic allowed; kill and expiry stop renewing it | standard library only |
-| `proxy` | enforcement point, runs in its own container | `mitmproxy`, `policy`, `lease` |
-| `sandbox` | containers, networks, `run(command)` | Docker CLI |
+| `labnet` | the lab's addresses and D6's rule, applied by controller and proxy | standard library only |
+| `proxy` | enforcement point, runs in its own container | `mitmproxy`, `policy`, `manifest`, `lease`, `labnet` |
+| `containers`, `sandbox` | images, containers, networks, `run(command)` | Docker CLI |
+| `lab` | the vulnerable app, the canary and their name server | `cryptography`, `containers` |
+| `controller` | one run: supervises, renews the lease, seals the log | all of the above |
 | `model` | one small interface, with hosted, self-hosted and fake implementations | provider SDKs |
 | `agent` | the loop: model, tools, budgets | `model`, `sandbox` |
 | `verify` | replays findings without a model | `policy` |
@@ -140,7 +143,7 @@ Python package, CLI entry point, tests, CI, project rules.
   out-of-scope request are each refused with a distinct reason; property tests find no encoded path that slips past a
   deny rule; editing, deleting, reordering or truncating audit entries is detected.
 
-### M2. Lab, sandbox, proxy, lease
+### M2. Lab, sandbox, proxy, lease (done)
 - Lab: one vulnerable app and a **canary** host that is reachable from the proxy's network but out of scope.
 - Start with a spike on D1: confirm that `mitmproxy` can pin the checked address while keeping the host name for TLS.
   If it cannot, stop and revisit D1 before building further.
@@ -151,6 +154,19 @@ Python package, CLI entry point, tests, CI, project rules.
 - **Done when:** from inside the sandbox, direct IP, DNS, UDP, IPv6, a rebinding name and a redirect to the canary all
   fail, with 0 canary hits; stopping, pausing or killing the controller stops traffic within 6 s; an unwritable audit
   log stops the run.
+
+Settled while building it:
+- The spike on D1 passed; its result and the conditions it sets are in `spikes/d1_pin/RESULT.md`.
+- The proxy sends each decision to the controller, which stores it and answers. Only then may the request leave, so a
+  log that cannot be written stops traffic at the request it could not record.
+- When the lease runs out the proxy's process ends, which also cuts connections that are already open.
+- A name with several addresses: the first one in scope is used, IPv4 first, and no other is tried after it.
+- A second request can hide in the body of the first, where a server that misreads the length would obey it. The proxy
+  refuses bodies on `GET`, `HEAD` and `OPTIONS`, always sends a plain `Content-Length`, and asks the server to close the
+  connection after one request.
+- The proxy refuses its own addresses, WebSocket and any other `Upgrade`. HTTP/2 and HTTP/3 are off.
+- Limits are listed in `README.md`. One run at a time.
+- Evidence: `tests/test_run_docker.py` (end to end) and `tests/in_proxy_image` (the proxy with the real `mitmproxy`).
 
 ### M3. Agent
 - Tools: `shell`, `note`, `report_finding`. Budgets for time, steps and spend are checked by the loop.

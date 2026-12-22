@@ -1,26 +1,36 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2026 Tuan Anh Tran
-"""The `harness` command. Exit codes: 0 fine, 1 refused, 2 wrong usage, 3 an intact log that was never sealed."""
+"""The `harness` command. Exit codes: 0 fine, 1 refused or stopped, 2 wrong usage, 3 an intact log that was never sealed."""
 
 from __future__ import annotations
 
 import argparse
 import getpass
 import os
+import signal
 import sys
 from collections.abc import Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 
-from harness import __version__, audit, signing
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from harness import __version__, audit, lab, signing
+from harness.containers import LABEL, remove
+from harness.controller import SHARED, Run
 from harness.errors import Refused
+from harness.labnet import check_targets
 from harness.manifest import DAYS, parse
 from harness.policy import Policy, check_time
+from harness.sandbox import Box
+
+
+def home() -> Path:
+    return Path(os.environ.get("HARNESS_HOME") or Path.home() / ".harness")
 
 
 def trust_store() -> signing.TrustStore:
-    home = os.environ.get("HARNESS_HOME")
-    return signing.TrustStore((Path(home) if home else Path.home() / ".harness") / "trust")
+    return signing.TrustStore(home() / "trust")
 
 
 def keygen(options: argparse.Namespace) -> int:
@@ -41,9 +51,12 @@ def sign(options: argparse.Namespace) -> int:
     _show([("client", f"{manifest.client} ({manifest.contract})"), ("operator", manifest.operator), *_describe(manifest.policy)])
     if input("Type the engagement id to sign it: ").strip() != manifest.id:
         raise Refused("not_confirmed", "nothing was signed")
-    passphrase = getpass.getpass("Passphrase: ") if signing.is_encrypted(options.key) else ""
-    print(f"signed: {signing.sign_manifest(options.manifest, data, signing.load_private(options.key, passphrase))}")
+    print(f"signed: {signing.sign_manifest(options.manifest, data, _open_key(options.key))}")
     return 0
+
+
+def _open_key(path: Path) -> Ed25519PrivateKey:
+    return signing.load_private(path, getpass.getpass("Passphrase: ") if signing.is_encrypted(path) else "")
 
 
 def verify(options: argparse.Namespace) -> int:
@@ -117,6 +130,61 @@ def audit_verify(options: argparse.Namespace) -> int:
     return 0
 
 
+def lab_up(options: argparse.Namespace) -> int:
+    lab.up(home() / "lab")
+    print("the lab is up")
+    return 0
+
+
+def lab_down(options: argparse.Namespace) -> int:
+    remove(f"{LABEL}=run")  # what a killed controller left behind; these hold on to the lab's network
+    lab.down(home() / "lab")
+    print("the lab is gone")
+    return 0
+
+
+def lab_canary(options: argparse.Namespace) -> int:
+    contacts = lab.contacts("canary")
+    for contact in contacts:
+        print(contact)
+    print(f"{len(contacts)} contacts with the canary")
+    return 1 if contacts else 0
+
+
+def run(options: argparse.Namespace) -> int:
+    now = datetime.now(timezone.utc)
+    engagement = signing.verify_manifest(options.manifest, trust_store(), now)
+    check_targets(engagement.manifest.policy)
+    key = _open_key(options.key)
+    folder = options.runs / f"{engagement.manifest.id}-{now:%Y%m%dT%H%M%SZ}"
+    box = Box(folder / SHARED, engagement.data, lab.authority(home() / "lab"), engagement.manifest.limits.minutes * 60)
+    box.prepare()
+    try:
+        folder.mkdir(parents=True, mode=0o700)
+    except OSError as error:
+        raise Refused("cannot_write", f"cannot create {folder}: {error.strerror}") from error
+    current = Run(engagement, folder, box)
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: current.stop("stopped_by_operator"))
+    print(f"run {folder}", flush=True)
+    outcome = current.execute(options.command, key)
+    if outcome.result:
+        print(_printable(outcome.result.output))
+        print(f"exit code {outcome.result.exit_code}" + (", output cut short" if outcome.result.cut_short else ""))
+    for problem in outcome.problems:
+        print(f"problem: {_printable(problem.encode())}", file=sys.stderr)
+    print(f"ended: {outcome.reason}\n{outcome.chain.entries} entries, sealed\nfinal hash {outcome.chain.head}\n"
+          "Send this hash to the client now: it shows later that the log was not replaced.")
+    return 0 if outcome.reason == "finished" else 1
+
+
+def _printable(output: bytes) -> str:
+    """A target may put terminal control codes in its answers. Show them instead of obeying them."""
+    return "".join(character if character.isprintable() or character in "\n\t" else f"\\x{ord(character):02x}"
+                   for character in output.decode(errors="replace").replace("\r\n", "\n"))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="harness", description="Authorized pentests with scope enforced outside the model.")
     parser.add_argument("--version", action="version", version=f"harness {__version__}")
@@ -147,6 +215,19 @@ def build_parser() -> argparse.ArgumentParser:
     action = actions.add_parser("remove", help="stop trusting a key")
     action.add_argument("fingerprint")
     action.set_defaults(run_command=trust_remove)
+
+    command = commands.add_parser("run", help="run a command in the sandbox, against the lab")
+    command.add_argument("manifest", type=Path)
+    command.add_argument("command", help="one shell command, in quotes")
+    command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit log")
+    command.add_argument("--runs", type=Path, default=Path("runs"), help="where to keep audit logs (default: runs)")
+    command.set_defaults(run_command=run)
+
+    laboratory = commands.add_parser("lab", help="manage the local lab, the only target in this version")
+    actions = laboratory.add_subparsers(required=True, metavar="action")
+    for name, text, function in (("up", "start a fresh lab", lab_up), ("down", "remove the lab and all runs", lab_down),
+                                 ("canary", "show what reached the canary, which should be nothing", lab_canary)):
+        actions.add_parser(name, help=text).set_defaults(run_command=function)
 
     log = commands.add_parser("audit", help="check a run's audit log")
     actions = log.add_subparsers(required=True, metavar="action")

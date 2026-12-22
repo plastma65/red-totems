@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright (c) 2026 Tuan Anh Tran
-"""Local servers, certificates and a client for the D1 experiment. Everything listens on 127.0.0.0/8."""
+"""Servers, certificates and a client for the checks of the proxy. Everything listens on 127.0.0.0/8."""
 
 from __future__ import annotations
 
@@ -77,6 +77,8 @@ class Upstream(ThreadingHTTPServer):
         self.connections = 0
         self.names: list[str | None] = []
         self.requests: list[tuple[str, str, list[str]]] = []
+        self.headers: list[dict[str, list[str]]] = []
+        self.lock = threading.Lock()
         self.tls = None
         if certificate:
             self.tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -92,7 +94,8 @@ class Upstream(ThreadingHTTPServer):
 
     def get_request(self):
         connection, peer = super().get_request()
-        self.connections += 1
+        with self.lock:
+            self.connections += 1
         if self.tls:  # the handshake then happens in the handler's thread
             connection = self.tls.wrap_socket(connection, server_side=True, do_handshake_on_connect=False)
         return connection, peer
@@ -105,12 +108,36 @@ class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def do_GET(self) -> None:
-        self.server.requests.append((self.command, self.path, self.headers.get_all("Host", [])))
+        with self.server.lock:
+            self.server.requests.append((self.command, self.path, self.headers.get_all("Host", [])))
+            self.server.headers.append({name.lower(): self.headers.get_all(name) for name in self.headers})
+        if self.path == "/switch":  # changes protocols although nobody asked
+            self.connection.sendall(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: x\r\nConnection: upgrade\r\n\r\nraw bytes")
+            return
+        if self.path == "/endless":
+            self.connection.sendall(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")
+            while True:
+                self.connection.sendall(b"10000\r\n" + b"x" * 65536 + b"\r\n")
         body = f"from {self.server.address}".encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
+
+    def do_POST(self) -> None:
+        if self.path == "/deaf":  # never reads a body
+            pass
+        elif self.path == "/careless":  # knows only Content-Length, like many small servers
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        elif self.headers.get("Transfer-Encoding") == "chunked":
+            while size := int(self.rfile.readline(), 16):
+                self.rfile.read(size + 2)
+            self.rfile.readline()
+        else:
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.do_GET()
+
+    do_PUT = do_DELETE = do_POST
 
     def log_message(self, *args) -> None:
         pass
@@ -213,8 +240,9 @@ class Client:
         context.check_hostname = sni is not None
         self.socket = context.wrap_socket(self.socket, server_hostname=sni)
 
-    def get(self, target: str, host: str) -> tuple[int, bytes]:
-        self.socket.sendall(f"GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+    def get(self, target: str, host: str, *headers: str, method: str = "GET") -> tuple[int, bytes]:
+        lines = "".join(f"{header}\r\n" for header in headers)
+        self.socket.sendall(f"{method} {target} HTTP/1.1\r\nHost: {host}\r\n{lines}\r\n".encode())
         return self._response()
 
     def _response(self) -> tuple[int, bytes]:

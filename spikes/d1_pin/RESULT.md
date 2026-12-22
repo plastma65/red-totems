@@ -5,7 +5,9 @@ Ngày 2026-12-22. **Kết quả: được, D1 đứng vững, với các điều
 `mitmproxy` nối tới đúng địa chỉ IP mà `policy.decide()` đã duyệt, trong khi SNI, việc kiểm tra chứng chỉ và header
 `Host` vẫn dùng tên miền. Sau khi ghim, không có lần phân giải tên nào nữa.
 
-Đây là code thử nghiệm, không phải proxy của M2. Bộ test chính của dự án không chạy thư mục này.
+**Cập nhật khi xong M2:** code thử nghiệm đã được thay bằng proxy thật, `src/harness/proxy.py`. Các ca kiểm tra dưới đây,
+kể cả ca đối chứng, nay nằm trong `tests/in_proxy_image` và chạy trên proxy thật. Code thử nghiệm còn ở commit `9c94778`.
+Phần dưới giữ nguyên như lúc thử, trừ vài ghi chú về M2.
 
 ## Đã chạy trên
 
@@ -65,6 +67,9 @@ chỉ hợp lệ cho cùng tên miền**, nên nếu proxy đi nhầm thì TLS k
 
 ## Giới hạn và phần chưa kiểm tra
 
+M2 đã giải quyết phần lớn mục này: IPv6, kết nối song song, mạng Docker của lab, tên có nhiều địa chỉ và địa chỉ của
+chính proxy đều có test; WebSocket bị từ chối; body không được gửi theo luồng. Xem giới hạn còn lại trong `README.md`.
+
 - Mỗi request mở một kết nối mới tới máy đích, vì `mitmproxy` tìm kết nối cũ theo tên còn kết nối đang mở mang địa chỉ IP.
   Với giới hạn vài request mỗi giây thì chấp nhận được. Mặt tốt là mỗi request đều được phân giải và kiểm tra lại.
 - HTTP/2 và HTTP/3 đã tắt, chưa thử. Máy đích chỉ nói HTTP/2 sẽ không dùng được.
@@ -95,11 +100,12 @@ theo GPL hay AGPL.** Đây là kết quả đọc metadata, không phải tư v�
 - `mitmproxy_rs` cần **Python 3.12 trở lên**, còn dự án khai báo 3.11+. Nếu `mitmproxy` chỉ nằm trong image của proxy thì
   không ảnh hưởng tới phần còn lại.
 
-`mitmproxy` **chưa** được thêm vào `pyproject.toml` hay `THIRD_PARTY.md`.
+`mitmproxy` chỉ nằm trong image của proxy, không nằm trong `pyproject.toml`. Giấy phép đã ghi vào `THIRD_PARTY.md`.
 
 ## Chạy lại
 
-Chạy từ thư mục gốc của repo, trong PowerShell. Chỉ bước build cần mạng.
+Chuyển sang commit `9c94778` (`git switch --detach 9c94778`), rồi chạy từ thư mục gốc của repo, trong PowerShell. Chỉ
+bước build cần mạng.
 
 ```powershell
 docker build -t harness-d1-spike spikes/d1_pin

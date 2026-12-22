@@ -162,11 +162,12 @@ class TrustStore:
 
 @dataclass(frozen=True)
 class Engagement:
-    """A manifest whose signature was checked. `sha256` identifies the exact bytes that were signed."""
+    """A manifest whose signature was checked. `data` is the exact bytes that were signed, `sha256` their hash."""
 
     manifest: Manifest
     signer: TrustedKey
     sha256: str
+    data: bytes
 
 
 def signature_path(manifest: Path) -> Path:
@@ -198,7 +199,7 @@ def verify_manifest(path: Path, trust: TrustStore, now: datetime) -> Engagement:
         raise Refused("bad_signature", "the manifest is not what the approver signed") from error
     if refusal := check_validity(manifest.policy, now):
         raise Refused(refusal.reason.value, refusal.detail)
-    return Engagement(manifest, signer, hashlib.sha256(data).hexdigest())
+    return Engagement(manifest, signer, hashlib.sha256(data).hexdigest(), data)
 
 
 def _signature(text: bytes | str) -> bytes:

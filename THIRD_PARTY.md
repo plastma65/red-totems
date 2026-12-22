@@ -9,3 +9,26 @@ Installed as dependencies, not copied into this repository. Licences read from e
 | tzdata | Apache-2.0 | time zone data on systems without it |
 | pytest | MIT | tests only |
 | hypothesis | MPL-2.0 | tests only |
+
+## In the container images
+
+`harness` builds these images on the user's machine, on first use. The repository contains only the recipes in
+`src/harness/images`, and no image is distributed. Anyone who does distribute one takes on the terms below.
+
+The proxy's image. Exact versions are in `src/harness/images/proxy/requirements.txt`. Licences read from the metadata of
+the installed packages and the component lists inside the two Rust packages:
+
+| Library | Licence | Used for |
+|---|---|---|
+| mitmproxy, mitmproxy_rs, mitmproxy_linux | MIT | the proxy |
+| ldap3 | LGPL-3.0 | needed by mitmproxy, not used here |
+| urwid | LGPL-2.1-only | needed by mitmproxy, not used here |
+| certifi | MPL-2.0 | needed by mitmproxy |
+| publicsuffix2 | MIT and MPL-2.0 | needed by mitmproxy |
+| the others in that file | MIT, BSD, Apache-2.0, PSF-2.0 | needed by mitmproxy |
+
+None of them has to be taken under the GPL or AGPL.
+
+All images start from `python:3.12-slim`: Python (PSF-2.0) on Debian. Debian contains GPL programs such as bash and
+coreutils, which run as separate programs and are not part of `harness`. The sandbox's image adds curl (curl licence)
+and ca-certificates (MPL-2.0 and GPL-2.0-or-later) from Debian.
