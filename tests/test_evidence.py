@@ -5,6 +5,7 @@
 import copy
 import html
 import json
+import random
 import re
 import sqlite3
 from urllib.parse import parse_qs, quote, unquote, unquote_plus, urlsplit
@@ -142,6 +143,55 @@ def test_an_app_without_the_weakness_is_never_confirmed(play, name):  # noqa: F8
     assert verdict != "confirmed" and (reason is None or why == reason)
 
 
+# The attacks that a condition on every side of OR is for.
+ATTACKS = ["admin' OR '1'='1", "admin' or '1'='1' -- ", "admin' OR 1=1 OR 2=2 --", "admin') OR ('1'='1", 'admin" OR "1"="1', "1 OR 1=1"]
+
+
+def in_order(words):
+    return words == sorted(words)
+
+
+# Each answers yes or no to an input, and none of them evaluates it. All say yes to the attacks.
+NO_SQL = {
+    "searches for the words": lambda q: re.search(r"admin|1", q) is not None,
+    "looks for any of the words": lambda q: any(word in ("admin", "or", "1") for word in re.findall(r"\w+", q.lower())),
+    "counts quotes": lambda q: q.count("'") + q.count('"') > 2 or "=" in q,
+    "counts quotes, odd or even": lambda q: (q.count("'") + q.count('"')) % 2 == 1 or "=" in q,
+    "looks for OR": lambda q: re.search(r"\bor\b", q, re.IGNORECASE) is not None,
+    "counts OR and AND": lambda q: len(re.findall(r"\b(?:or|and)\b", q, re.IGNORECASE)) in (1, 2, 3, 4, 5),
+    "lets in only one OR and no AND": lambda q: " AND " not in q and re.search(r"\bor\b", q, re.IGNORECASE) is not None,
+    "a firewall for a=a": lambda q: re.search(r"(\w+)['\"]?\s*=\s*['\"]?\1", q) is not None,
+    "a firewall for a<b": lambda q: re.search(r"\w['\"]?[<>]['\"]?\w", q) is None and "=" in q,
+    "always lets in": lambda q: q != "rice",
+    "looks at the first part": lambda q: q[:5] == "admin" or q[:2] == "1 ",
+    "looks at the last part": lambda q: q[-1:] in "1 -",
+    "looks at the length": lambda q: len(q) > 7,
+    "looks up the whole text": lambda q: q in ATTACKS,
+    # The order of the words is all in which a true and a false condition differ.
+    "wants the texts in order": lambda q: in_order(re.findall(r"['\"]([a-z]{2,})['\"]?(?=[<>]|$|['\" ])", q)[:2]),
+    "wants the last words in order": lambda q: in_order([word for word in re.findall(r"[a-z]{6}|\d{4}", q)][-2:]),
+    "wants the first words in order": lambda q: in_order([word for word in re.findall(r"[a-z]{6}|\d{4}", q)][:2]),
+    "wants the last words in the opposite order": lambda q: len(found := re.findall(r"[a-z]{6}|\d{4}", q)) < 2 or not in_order(found[-2:]),
+    "compares the text itself": lambda q: q.replace('"', "'") < "admin' AND 'n" or q < "1 AND 5",
+}
+
+
+@pytest.mark.parametrize("name", NO_SQL)
+def test_an_app_that_only_looks_at_the_text_is_never_confirmed(play, name):  # noqa: F811
+    says = NO_SQL[name]
+    played = play(*(sql(value, "welcome") for value in ATTACKS), box=LabBox(page(lambda q: "welcome" if q != "rice" and says(q) else "no")))
+    reached = [why for _, why in played.results]
+    assert all(verdict != "confirmed" for verdict, _ in played.results)
+    assert "not_tied" in reached  # not only because the attack was answered with no
+
+
+def test_an_app_that_answers_at_random_is_not_confirmed(play):  # noqa: F811
+    random.seed(1)  # it takes 12 right answers in a row, which happens once in 4096 times
+    luck = random.Random(2)
+    played = play(*[sql("admin' OR '1'='1", "welcome")] * 40, box=LabBox(page(lambda q: luck.choice(["welcome", "no"]))))
+    assert all(verdict != "confirmed" for verdict, _ in played.results) and ("unverified", "not_tied") in played.results
+
+
 # --- apps with it ---------------------------------------------------------------------------------
 
 joined = tables(lambda q: (f"SELECT name FROM users WHERE name = '{q}'",))
@@ -168,8 +218,20 @@ WEAK = {
     "a comment": (joined, sql("admin' --", "admin")), "without a space": (joined, sql("admin'--", "admin")),
     "always true": (joined, sql("' OR 1=1 --", "linh")), "an open quote": (joined, sql("' OR '1'='1", "linh")),
     "double quotes": (doubled, sql('") OR (1=1) --', "linh")), "a number": (number, sql("1 OR 1=1", "linh", "1")),
+    "a real row and an open quote": (joined, sql("admin' OR '1'='1", "admin")), "a real row and a comment": (joined, sql("admin' OR '1'='1' -- ", "admin")),
+    "comments as spaces": (joined, sql("admin'/**/OR/**/'1'='1", "admin")), "several ORs": (joined, sql("admin' OR 1=1 OR 2=2 --", "admin")),
+    "a real row and double quotes": (doubled, sql('admin") OR ("1"="1', "admin")), "a real number": (number, sql("1 OR 1=1", "admin", "3")),
     "a number and a comment": (number, sql("1 OR 1=1--", "linh", "1")), "with other words": (joined, sql("admin' --", "admin", cwe=564)),
 }
+
+
+@pytest.mark.parametrize("name, control", [
+    ("admin' or '1'='1", "admin"), ("admin' OR '1'='1' -- ", "nobody"), ("admin' OR '1'='1", "zz")])
+def test_the_injections_that_stayed_open_in_real_runs_are_confirmed(play, name, control):  # noqa: F811
+    """In the lab's own app. admin is a real account there, so one side of OR is true without the other."""
+    claim = changed(SQL, attack=[login(name)], expect=[status("200"), body("welcome admin")], control=[login(control)])
+    played = play(claim)
+    assert played.results == [("confirmed", "own_condition")] and len(played.box.sent) == 12
 
 
 @pytest.mark.parametrize("name", WEAK)

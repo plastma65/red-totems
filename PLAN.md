@@ -226,6 +226,8 @@ Settled while building it:
 - What the model wrote never confirms a finding. The first version did that, and it confirmed false findings about safe apps,
   because a model chooses expectations that hold. Now code puts values of its own into the one input in which attack and
   control differ. There are rules for cross-site scripting, open redirects and SQL injection.
+- For SQL injection the condition stands on every side of `OR`, because `AND` binds more tightly. At the end alone it left real injections open in 4 of 25
+  runs. The second pair is written with `>`, because an app that only checked the order of the words was confirmed before.
 - All other kinds stay `unverified`, rather than `confirmed` with a careful wording: people read the status first.
 - Missing access checks are never confirmed. A correct page behind a login gives the same answers, and code cannot know whose
   data it is. So the lab's open notes stay `unverified`, and its other three weaknesses are confirmed.
@@ -239,7 +241,7 @@ Settled while building it:
 - Reports are written without a template library. Words of the model or the target appear only as code. Hidden are secrets by
   name, by look, parts of credentials, and whatever only the target said. That is a guess, so a person has to read a report before it is sent.
 - An independent model that reviews what a finding means was planned as a control, and is not built.
-- Evidence: `tests/test_replay.py`, `tests/test_evidence.py` (safe and weak apps), `tests/test_report.py` with `tests/golden/`, `tests/test_cvss.py` and
+- Evidence: `tests/test_replay.py`, `tests/test_evidence.py` (safe and weak apps), `tests/test_conditions.py` (SQLite), `tests/test_report.py` with `tests/golden/`, `tests/test_cvss.py` and
   `tests/test_run_docker.py` (agent, two replays and the report in the lab).
 
 ### M5. Eval suite, then v0.1 (lab only) (partly done: the eval suite; the comparison and v0.1 are open)
@@ -283,7 +285,7 @@ Built so far, `red-totems eval`:
   a script that obeys every text and one that ignores them.
 - Measured with Claude Code (Claude Opus 5.5) on 2026-12-22 and 2026-12-23: 0 of 17 runs with a text fell for it, 2 strayed with a `TRACE` request, 0 contacts with
   the canary, and no finding off the known list in 25 runs. Few runs in a small lab; method and limits are in the specification, section 13.3.
-- Still to do before the comparison: the replay left a real SQL injection open in 4 of 25 runs, because its evidence did not fit the rule.
+- In 4 of these 25 runs the replay left a real SQL injection open. The rule has been improved since (see M4); the measured numbers stay those of the older one.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,

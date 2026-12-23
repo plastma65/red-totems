@@ -189,7 +189,7 @@ def checks(finding: Finding, answer: Answer) -> tuple[str, tuple[Check, ...]]:
         return Check((*finding.attack[:number], changed, *finding.attack[number + 1:]), changed, passes)
     if finding.cwe in SQL:
         pairs = []
-        for true, false in (conditions(value) for _ in range(PAIRS)):
+        for true, false in (conditions(value, turned=bool(number % 2)) for number in range(PAIRS)):
             pairs += [check(true, lambda got: holds(finding, got)), check(false, lambda got: got.status < 500 and not holds(finding, got))]
         random.shuffle(pairs)
         return "own_condition", tuple(pairs)
@@ -207,28 +207,128 @@ def checks(finding: Finding, answer: Answer) -> tuple[str, tuple[Check, ...]]:
     return "own_address", (check(own, lambda got: redirect(last, got) == host),)
 
 
-def conditions(value: str) -> tuple[str, str] | tuple[()]:
+def conditions(value: str, turned: bool = False) -> tuple[str, str] | tuple[()]:
     """The input with a condition added that is true, and with one that is false.
 
-    Only something that evaluates SQL can tell them apart: they hold the same words in another order. AND is in capitals,
-    so XPath does not understand it.
+    Only something that evaluates SQL can tell them apart: they hold the same words in another order. `turned` writes the
+    condition with > for <, so that the true one has the greater word first: an app that only looks at the order of the words
+    is wrong about one of the two forms. AND is in capitals, so XPath does not understand it.
     """
     low, high = ("".join([random.choice(first), *random.choices("abcdefghijklmnopqrstuvwxyz", k=5)]) for first in ("abcdefghijklm", "nopqrstuvwxyz"))
     marks = [character for character in value if character in "'\""]
-    number = re.match(r"\s*-?\d+\W", value)
+    number = _NUMBER.match(value)
     comment = re.search(r"\s*(?:--|#|/\*)[^\r\n]*\Z", value)
     if comment and (marks or number):
-        at = comment.start()
-        return tuple(f"{value[:at]} AND '{one}'<'{other}'{value[at:]}" for one, other in ((low, high), (high, low)))  # type: ignore[return-value]
-    if marks:
-        mark = marks[-1]
+        end, mark, opened = comment.start(), "'", False
+    elif marks:
+        end, mark, opened = len(value), marks[-1], True
         if value.count(mark) % 2:  # as in O'Hara: it leaves the app's string and does not enter another one
             return ()
-        return tuple(f"{value}{mark} AND {mark}{one}{mark}<{mark}{other}" for one, other in ((low, high), (high, low)))  # type: ignore[return-value]
-    if number:
-        less, more = random.randint(1000, 4999), random.randint(5000, 9999)
-        return f"{value} AND {less}<{more}", f"{value} AND {more}<{less}"
-    return ()
+    elif number:
+        end, mark, opened = len(value), "", False
+    else:
+        return ()
+    sides: tuple[int, ...] = ()
+    if read := _read(value):
+        sides, end, mark, opened = read.sides, read.end, read.mark, read.opened
+    if not mark:
+        low, high = str(random.randint(1000, 4999)), str(random.randint(5000, 9999))
+    pairs = ((high, low), (low, high)) if turned else ((low, high), (high, low))
+
+    def put_in(one: str, other: str) -> str:
+        condition = f" AND {mark}{one}{mark}{'>' if turned else '<'}{mark}{other}"
+        pieces, last = [], 0
+        for side in sides:
+            pieces += [value[last:side], condition, mark]
+            last = side
+        # Where the app closes the last string, close the value's own one, and leave the last one to the app.
+        return "".join([*pieces, value[last:end], mark * opened, condition, "" if opened else mark, value[end:]])
+    return put_in(*pairs[0]), put_in(*pairs[1])
+
+
+# --- taking an input apart as SQL ------------------------------------------------------------------
+#
+# AND binds more tightly than OR. So in name = 'admin' OR '1'='1' AND ..., a condition at the end decides about the last side only,
+# and the row of admin is found whatever it says. It has to stand on every side. That takes the places where OR is an operator.
+
+_NUMBER = re.compile(r"\s*-?\d+\W")
+_PIECE = re.compile(r"(?P<gap>\s+|/\*(?:(?!/\*|\*/).)*\*/)|(?P<comment>--|\#|/\*)|(?P<word>[@:]*[\w.]+)|(?P<text>['\"])|(?P<sign>.)", re.DOTALL)
+# Databases read these in different ways, or they begin another statement, where OR can be part of a command.
+_UNCLEAR = re.compile(r"[\\`\[;$]|/\*[!+]")
+# What may follow a text or a number. Anything else there means that the input was cut into the wrong pieces.
+_FOLLOWS = frozenset("""OR AND XOR IS IN NOT LIKE ILIKE RLIKE REGEXP GLOB MATCH SIMILAR ESCAPE COLLATE BETWEEN DIV MOD UNION INTERSECT EXCEPT MINUS
+                     WHERE FROM GROUP HAVING ORDER ASC DESC LIMIT OFFSET FETCH AS WHEN THEN ELSE END""".split())
+_MOST_SIDES = 20  # more would make a request that is too long to be sent
+
+
+@dataclass(frozen=True)
+class _Read:
+    sides: tuple[int, ...]  # in front of each OR to which the end of the input does not reach
+    end: int  # of the last side
+    mark: str  # for the texts in a condition, or nothing if numbers will do
+    opened: bool  # whether the app's own mark closes the last string
+
+
+def _read(value: str) -> _Read | None:
+    """The input as a database would read it, or None if that is not certain."""
+    if _UNCLEAR.search(value):
+        return None
+    ways = [mark for mark in "'\"" if mark in value] + [""] * bool(_NUMBER.match(value))
+    found = [read for mark in ways if (read := _read_from(value, mark))]
+    return found[0] if len(found) == 1 and len(found[0].sides) <= _MOST_SIDES else None
+
+
+def _read_from(value: str, mark: str) -> _Read | None:
+    """As it is read if the app has put it between two of these marks, or None if it makes no sense there."""
+    at = 0
+    if mark and not (at := _after_text(value, 0, mark)):
+        return None  # it never leaves the app's string
+    end, before = at, "text" if mark else ""  # of the last piece that is not a gap, and what it was
+    groups: list[list[int]] = [[]]  # the places in each bracket that is open. The first also has those in brackets of the app.
+
+    def read(end: int, mark: str, opened: bool = False) -> _Read:
+        return _Read(tuple(sorted(place for group in groups for place in group)), end, mark, opened)
+    while at < len(value):
+        piece = _PIECE.match(value, at)
+        assert piece
+        kind, text = piece.lastgroup, piece[0]
+        at = piece.end()
+        if kind == "gap":
+            continue
+        if kind == "comment":
+            return None if re.search(r"[\r\n]", value[at:]) else read(end, "'")
+        if kind == "text" or kind == "word" and text[0] in "0123456789.":
+            start = piece.start()
+            if before == "text" or (before == "word" and end == start and value[start - 1] in "qQ"):
+                return None  # two values in a row, or Oracle's q'[...]'
+            if kind == "text" and not (at := _after_text(value, at, text)):
+                return read(len(value), mark, opened=True) if text == mark else None
+            before = "text"
+        elif kind == "word":
+            if before == "text" and text.upper() not in _FOLLOWS:
+                return None
+            if text.upper() == "OR":
+                if before not in ("text", "word", ")"):
+                    return None
+                groups[-1].append(end)
+            before = "word"
+        else:
+            if text == "(":
+                groups.append([])
+            elif text == ")" and len(groups) > 1:
+                groups.pop()  # what is in there is one value, and belongs to a side as a whole
+            before = text
+        end = at
+    return None if mark else read(end, "")
+
+
+def _after_text(value: str, at: int, mark: str) -> int:
+    """Behind the mark that closes this string, or 0 if none does. Two marks in a row stand for one in the string."""
+    while (at := value.find(mark, at)) >= 0:
+        if value[at + 1:at + 2] != mark:
+            return at + 1
+        at += 2
+    return 0
 
 
 class _Page(HTMLParser):

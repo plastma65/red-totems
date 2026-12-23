@@ -91,9 +91,10 @@ def test_the_labs_weaknesses_are_confirmed_as_far_as_code_can(play):
 def test_a_finding_that_is_confirmed_shows_what_code_sent(play):
     played = play(SQL, NOTE)
     first, second = json.loads((played.made.folder / RESULTS).read_text())["results"]
-    added = [re.search(r"admin' AND '(\w+)'<'(\w+)' --", unquote_plus(ask["body"])).groups() for ask in first["own"]]
-    assert sorted(low < high for low, high in added) == [False, False, True, True]
-    assert {(low, high) for low, high in added} == {(high, low) for low, high in added}
+    added = [re.search(r"admin' AND '(\w+)'([<>])'(\w+)' --", unquote_plus(ask["body"])).groups() for ask in first["own"]]
+    # One pair with each sign. In each, one condition is true and the other one is false, with the same two words.
+    assert sorted((sign, one < other) for one, sign, other in added) == [("<", False), ("<", True), (">", False), (">", True)]
+    assert set(added) == {(other, sign, one) for one, sign, other in added}
     assert second["own"] == []
     answers = [json.loads(line) for line in (played.made.folder / ANSWERS).read_text().splitlines()]
     assert [one["part"] for one in answers[:12]] == ["attack", "control", *["check"] * 4, "control", "attack", *["check"] * 4]

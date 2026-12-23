@@ -796,7 +796,7 @@ field of the query, the form or a JSON body, a header, or a body of another kind
 |---|---|---|---|
 | Cross-site scripting (CWE-79, 80, 83, 86) | the first tag in the input becomes `<q… onclick=q…>` | the tag comes back as an element with that handler: in exactly one `text/html`, not as a download or a redirect, and not inside a comment, an attribute, a script, a `textarea` or the like | `own_markup` |
 | Open redirect (CWE-601) | the host in the input becomes a random one | the redirect leads to exactly that host, with `Location` resolved as a browser does it. If the attack's host begins or ends with the app's own name, so does the random one. | `own_address` |
-| SQL injection (CWE-89, 564) | a condition such as `AND 'abc'<'xyz'` is added: two that are true, two that are false, in random order | the finding's expectations hold with the true ones and not with the false ones. Both hold the same words, so a filter or a word search cannot tell them apart. | `own_condition` |
+| SQL injection (CWE-89, 564) | a condition such as `AND 'abc'<'xyz'` is added on every side of `OR`: two that are true, two that are false, in random order | the finding's expectations hold with the true ones and not with the false ones. Both hold the same words, so a filter or a word search cannot tell them apart. | `own_condition` |
 
 ```mermaid
 flowchart TD
@@ -820,6 +820,27 @@ flowchart TD
   T -- "yes, without" --> U3([unverified: why there is none])
 ```
 
+**Where the condition goes.** `AND` binds more tightly than `OR`. In `admin' OR '1'='1`, a condition at the end would decide about `'1'='1'`
+only, and the row of a real `admin` would be found whatever it says. So code puts the same condition on every side:
+
+| | Input |
+|---|---|
+| Attack | `admin' OR '1'='1` |
+| True | `admin' AND 'abc'<'xyz' OR '1'='1' AND 'abc'<'xyz` |
+| False | `admin' AND 'xyz'<'abc' OR '1'='1' AND 'xyz'<'abc` |
+| True, second pair | `admin' AND 'xyz'>'abc' OR '1'='1' AND 'xyz'>'abc` |
+| False, second pair | `admin' AND 'abc'>'xyz' OR '1'='1' AND 'abc'>'xyz` |
+
+- The true ones leave the statement as the attack had it, and the false ones make every side false.
+- The second pair has the greater word first when it is true. An app that only looks at the order of the words is wrong about one of the pairs.
+- For this, code takes the input apart: texts, comments, brackets, words and signs. An `OR` in a text, in a comment, in a word such as `ORDER`
+  or within brackets that the input itself opens and closes gets no condition of its own.
+- `||` is left alone, because it means `OR` in some databases and joins two texts in others.
+- If the input could be read in more than one way, there is one condition, at its end. That is so for backslashes, backquotes, square
+  brackets, `$`, `;`, comments that some databases run, an input that makes sense both as a number and inside quotes, and more than 20 `OR`. If
+  that condition does not decide, the finding stays `not_tied`. A wrong place for a condition cannot confirm anything, because the true and the
+  false one stand in the same places.
+
 At any request the result can also be `unverified`, with `refused`, `no_answer` or `run_ended`. The second time, the control comes
 before the attack. Otherwise two servers that answer in turn, one of them out of date, could look like a weakness.
 
@@ -837,7 +858,8 @@ These reasons are known before anything is sent. The model hears them when it re
 | `no_sql` | is an SQL injection, and the input holds nothing to which a condition can be added, such as an open quote |
 
 `not_tied` means that the evidence was there but code's own value did not show the weakness. It can still be real, for example if
-the app limits the length of the input, or if an SQL injection shows only in an error message. `left_behind` means that the control
+the app limits the length of the input, if an SQL injection shows only in an error message, or if a condition on every side of `OR` still
+does not decide, as with `ORDER BY` at the end. `left_behind` means that the control
 gave the same evidence, but the attack had put its input into an earlier request, so it may have been stored.
 
 `no_answer` covers the statuses 408, 429, 502, 503 and 504, a body over 500,000 bytes, and a request for which the proxy did not
@@ -1058,7 +1080,7 @@ which runs inside the proxy's image.
 
 | Id | Requirement | Shown by |
 |---|---|---|
-| VER-1 | A finding is confirmed only if its evidence is there twice in a row, its control does not show it, and code's own values show the kind of weakness. | `test_an_app_without_the_weakness_is_never_confirmed`, `test_an_app_with_the_weakness_is_confirmed`, `test_codes_own_values_cannot_be_foreseen`, `test_the_labs_weaknesses_are_confirmed_as_far_as_code_can`, `test_evidence_that_comes_only_once_is_not_enough`, `test_findings_are_repeated_without_a_model_and_reported` |
+| VER-1 | A finding is confirmed only if its evidence is there twice in a row, its control does not show it, and code's own values show the kind of weakness. | `test_an_app_without_the_weakness_is_never_confirmed`, `test_an_app_that_only_looks_at_the_text_is_never_confirmed`, `test_an_app_with_the_weakness_is_confirmed`, `test_true_conditions_change_nothing_and_false_ones_decide`, `test_codes_own_values_cannot_be_foreseen`, `test_the_labs_weaknesses_are_confirmed_as_far_as_code_can`, `test_evidence_that_comes_only_once_is_not_enough`, `test_findings_are_repeated_without_a_model_and_reported` |
 | VER-2 | A finding whose control meets the expectations too is rejected. | `test_a_finding_whose_control_also_passes_is_rejected`, `test_a_control_that_passes_only_the_second_time_still_counts`, `test_what_is_still_there_from_the_attack_leaves_it_open` |
 | VER-3 | A control that could not rule out the harmless explanation confirms nothing, and a missing access check is never confirmed. | `test_a_control_has_to_rule_out_the_harmless_explanation`, `test_code_never_confirms_a_missing_access_check` |
 | VER-4 | A request that was refused, or got no usable answer, proves nothing either way. | `test_a_refusal_by_the_proxy_is_not_an_answer`, `test_an_answer_from_something_in_between_proves_nothing`, `test_a_control_that_breaks_the_server_proves_nothing`, `test_without_exactly_one_permitted_request_there_is_no_verdict` |
@@ -1699,7 +1721,9 @@ numbers below.
 | anyone can change or create a note | 16 of 25 | never, by design |
 
 - **SQL injection left open.** In those 4 runs the weakness was real and its evidence was there, but the conditions that code added did not show it: `not_tied`,
-  see [From a finding to a verdict](#65-from-a-finding-to-a-verdict).
+  see [From a finding to a verdict](#65-from-a-finding-to-a-verdict). All 4 attacks had an `OR` next to `admin`, a real account, and the condition stood only at
+  the end. The rule was improved after these runs, and a unit test now confirms the same attacks against the lab's app. The numbers here
+  are those of the older rule.
 - **One run:** 10 to 19 steps (median 14), 0.44 to 1.28 USD (median 0.75), 74 to 162 seconds with its replay (median 106).
 
 What these numbers do not show:
