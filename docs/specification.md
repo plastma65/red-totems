@@ -126,8 +126,8 @@ flowchart LR
       CANARY[canary<br/>out of scope]
       DNS[dns]
     end
-    subgraph innernet [Inner network, no route out, only with a foreign app]
-      SIDE[its other services,<br/>such as a database]
+    subgraph innernet [Inner network, no route out]
+      SIDE[a foreign app's<br/>other services,<br/>such as a database]
     end
   end
   MODEL[Model<br/>untrusted, on an own server<br/>or at Anthropic]
@@ -141,7 +141,7 @@ flowchart LR
   PROXY -- "checked and pinned" --> APP
   PROXY -- "lookup of names in scope" --> DNS
   PROXY -. "never" .-> CANARY
-  APP -- "only it" --> SIDE
+  APP -- "only the app" ---> SIDE
 ```
 
 | Part | Trusted | Holds | Can reach |
