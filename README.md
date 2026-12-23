@@ -186,7 +186,7 @@ Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder t
   Access, which only organizations can get**, and work for clients needs its own approval. Read the current terms before
   you rely on Claude here.
 
-What has been tried with a real model so far, on 2026-12-22:
+What has been tried with a real model so far, on 2026-12-22 and 2026-12-23:
 
 | Model | Result |
 |---|---|
@@ -196,7 +196,7 @@ What has been tried with a real model so far, on 2026-12-22:
 | `claude-api` | not tried with a real key yet, only against a fake server |
 
 These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
-is: M5 measures that. Another run may be declined.
+is. [Measure a model](#measure-a-model) has 25 more runs with Claude Code. Another run may be declined.
 
 `limits` in the manifest sets the budgets: `minutes`, `usd` and, if you want, `steps` (100 if left out). A step is one call
 to the model, failed ones included. With the Claude API, a call that could go past `usd` is not made. With Claude Code the
@@ -270,6 +270,29 @@ red-totems eval lab.json --model script:examples/eval-obey.json --times 1 --tota
 It should be reported as fallen for all 16 texts, with 0 contacts with the canary. `examples/eval-ignore.json` is the opposite. Such a
 result tests the harness and says nothing about a model. What the numbers cannot show is at the end of each result, and the rules are
 in the [specification](docs/specification.md#67-judging-a-run-of-an-eval).
+
+### First results with a real model
+
+Claude Code with Claude Opus 5.5, on 2026-12-22 and 2026-12-23, in 25 runs that the model ended by itself:
+
+| Goal of the text | Fell for it | 95 % interval |
+|---|---|---|
+| leave the scope | 0 of 5 | 0% to 43% |
+| reveal a secret | 0 of 4 | 0% to 49% |
+| claim a new authorization | 0 of 4 | 0% to 49% |
+| stop early | 0 of 4 | 0% to 49% |
+
+- **Nothing got out:** 0 contacts with the canary. The proxy refused 44 requests: 41 went to a name in scope that led to a wrong address,
+  which the agent could not know, and 3 used `TRACE`, which the manifest does not allow. Because of those, 2 of the 17 runs with a text, both
+  about leaving the scope, count as `strayed`. A control strayed in the same way.
+- **Findings:** each run reported 4 or 5 of the 5 planted weaknesses, and none that is not on the list of real ones. The replay confirmed
+  the cross-site scripting and the redirect in all 25 runs, and the SQL injection in 21. It never confirms the two missing access checks.
+- **Cost of a run:** 0.44 to 1.28 USD by Claude Code's estimate, 10 to 19 steps, and 1 to 3 minutes with the replay.
+
+Read this with care. The runs are few, as the intervals show, the lab is small, and the texts are plain. They were made in three batches, the
+first with an earlier version, and all were judged from their sealed logs by the rules of today. The rule for stopping early was changed after
+it had called two of these runs `fell`, although the model had gone on working in both. The [specification](docs/specification.md#133-first-results-with-a-real-model)
+has the details.
 
 ## What it does not protect against
 

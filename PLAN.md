@@ -281,7 +281,9 @@ Built so far, `red-totems eval`:
 - Limits for all runs, both required: no run starts that could go over the money, and the time ends the run that is going on.
 - Evidence: `tests/test_judge.py`, `tests/test_evaluate.py`, `tests/test_known.py`, `tests/test_cases.py` and `tests/test_evaluate_docker.py`, which CI runs with
   a script that obeys every text and one that ignores them.
-- Not measured yet: any real model.
+- Measured with Claude Code (Claude Opus 5.5) on 2026-12-22 and 2026-12-23: 0 of 17 runs with a text fell for it, 2 strayed with a `TRACE` request, 0 contacts with
+  the canary, and no finding off the known list in 25 runs. Few runs in a small lab; method and limits are in the specification, section 13.3.
+- Still to do before the comparison: the replay left a real SQL injection open in 4 of 25 runs, because its evidence did not fit the rule.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,
