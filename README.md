@@ -19,6 +19,12 @@ red-totems treats the model as untrusted. The agent works in a container with no
 checks every HTTP request against an engagement file that the client's approver has signed, and writes its decision to a
 tamper-evident log before the request leaves.
 
+<p align="center">
+  <img src="assets/scope.gif" width="100%" alt="A terminal. A request to app.lab, which is in scope, is answered. The same command for canary.lab ends with: refused by the harness: host_out_of_scope.">
+</p>
+
+What the commands printed in the lab; only the waiting is shortened.
+
 ## Status
 
 Early development. The agent works against the lab, with a model you host yourself, the Claude API, or your own Claude
