@@ -386,7 +386,7 @@ def test_ending_it_in_the_middle_keeps_what_was_measured(ready, stop, end, run_e
     calls = itertools.count(1)
 
     def during(command):
-        if work._rows[1]["end"] == judge.NOT_RUN and work._rows[0]["end"] != judge.NOT_RUN and work._rows[0]["seconds"] and next(calls) == 2:
+        if work._rows[1]["end"] == judge.NOT_RUN and "canary_hits" in work._rows[0] and next(calls) == 2:  # the first run is over
             threading.Thread(target=stop, args=(work,)).start()
             threading.Event().wait(0.3)
     work.lab.during = during
