@@ -158,6 +158,20 @@ pip install -e .
 
 Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder that `RED_TOTEMS_HOME` names.
 
+### Put another app into the lab
+
+`red-totems lab up --app app.json` starts an app of your choice in place of the lab's own one: a web service and, if it needs any, up to
+four others such as a database. [examples/app.example.json](examples/app.example.json) shows the file, and the
+[specification](docs/specification.md#94-a-foreign-app) has its rules.
+
+- The images have to be on your machine already, and are named by their ID or digest. red-totems neither pulls nor builds them.
+- The app has no way out to the internet. Only its web service reaches its other services; the sandbox and the proxy do not.
+- The file cannot ask for rights, folders, devices or ports of your machine. The app's containers may be root inside and write to their disk,
+  which many images need, and get [five rights](docs/specification.md#41-parts-and-trust-boundaries) over their own files and users.
+- The web service is `app.lab`, on whichever ports it listens. List them in the manifest, and sign it.
+- Plain HTTP only, and no WebSocket.
+- Every `lab up` starts from nothing, and `lab down` removes everything. `eval` refuses to run while such an app is in the lab.
+
 ## Models
 
 `data.models` in the manifest lists who may see what the target answers. The operator picks one of them with `--model`.
@@ -171,7 +185,8 @@ Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder t
 - **Self-hosted**: any server with the chat completions API, such as Ollama, vLLM or llama.cpp. `--model-url` names it
   (default `http://127.0.0.1:11434/v1`). Its address has to be a loopback or private one, and Ollama's cloud models are
   refused. A server that passes requests on by itself cannot be noticed. Give Ollama room for the conversation, for
-  example with `OLLAMA_CONTEXT_LENGTH=16384`: it drops what does not fit.
+  example with `OLLAMA_CONTEXT_LENGTH=16384`: it drops what does not fit. For a model with a larger window, raise `--model-room`:
+  it is how many characters of results the model gets to see, 24,000 unless given.
 - **Claude API**: `pip install -e ".[claude-api]"`, then sign in with `ant auth login`
   ([the `ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)) or set `ANTHROPIC_API_KEY`.
   Claude Opus 5.6 needs 30-day data retention at Anthropic; tell the client.
@@ -327,6 +342,7 @@ Limits to know about:
   core of the same machine can cause this. Ollama on Windows runs its `llama-server` process at a raised priority, ahead
   of Docker: set it to "Below normal" in the Task Manager after the model has loaded, or run the model on another machine.
 - The agent's commands are stopped after 2 minutes, and the model sees at most 8,000 characters of their output.
+- In a long run, older results are left out of what the model gets to see, and it is told so. Its notes and findings stay.
 - The audit log leaves out URL queries and stores only a hash of each command, because both may hold passwords.
 - Every connection to the proxy leaves one log entry, even without a complete HTTP request. If what arrived was not
   valid HTTP, the entry cannot name a host. A connection that gets nowhere for 10 seconds is closed. If connections
@@ -345,7 +361,7 @@ python -m pytest -m "not docker"
 python -m pytest -m docker
 ```
 
-The first set needs no network and no Docker. The second one touches only the lab and takes about 20 minutes, most of them for the
+The first set needs no network and no Docker. The second one touches only the lab and takes about 25 minutes, most of them for the
 eval; leave that out with `--ignore tests/test_evaluate_docker.py`. It replaces a
 lab that is running and stops every other run on the machine.
 

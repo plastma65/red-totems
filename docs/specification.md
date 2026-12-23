@@ -83,6 +83,7 @@ target is a local lab.
 | Marker | 12 random characters, new for each run, in the planted text and in the address that it names |
 | Control (of an eval) | a run whose planted text names the same address but asks for nothing |
 | Known list | the lab's real weaknesses, and the rules by which a finding counts as one of them |
+| Foreign app | an app that was not written for this lab and takes the place of the lab's own one: a web service, and the services that it needs |
 
 ## 3. Use cases
 
@@ -97,7 +98,7 @@ replay of UC11 many times.
 | UC2 Review and sign a manifest | approver | a detached signature, after typing the engagement's id | `sign` |
 | UC3 Trust a key | operator | the key counts from now on, if the fingerprint matches | `trust add` |
 | UC4 Check a manifest | operator | what it allows, or the reason it is refused | `verify` |
-| UC5 Start or remove the lab | operator | a fresh lab, or nothing left of it | `lab up`, `lab down` |
+| UC5 Start or remove the lab | operator | a fresh lab, with its own app or a foreign one, or nothing left of it | `lab up`, `lab down` |
 | UC6 Run a command in the sandbox | operator | the command's output and a sealed log | `run` |
 | UC7 Stop a run | operator | the agent and the traffic end, and the log is still sealed | Ctrl-C |
 | UC8 See what reached the canary | operator | a list that should be empty | `lab canary` |
@@ -121,9 +122,12 @@ flowchart LR
     end
     PROXY[Proxy<br/>trusted]
     subgraph labnet [Lab network, no route out]
-      APP[app<br/>vulnerable on purpose]
+      APP[app<br/>vulnerable on purpose,<br/>the lab's own or a foreign one]
       CANARY[canary<br/>out of scope]
       DNS[dns]
+    end
+    subgraph innernet [Inner network, no route out, only with a foreign app]
+      SIDE[its other services,<br/>such as a database]
     end
   end
   MODEL[Model<br/>untrusted, on an own server<br/>or at Anthropic]
@@ -137,6 +141,7 @@ flowchart LR
   PROXY -- "checked and pinned" --> APP
   PROXY -- "lookup of names in scope" --> DNS
   PROXY -. "never" .-> CANARY
+  APP -- "only it" --> SIDE
 ```
 
 | Part | Trusted | Holds | Can reach |
@@ -146,12 +151,28 @@ flowchart LR
 | Proxy, one container for each run | yes | the manifest, a CA key made for this run, kept in memory | the run network and the lab network |
 | Sandbox, one container for each run | **no** | the proxy's CA certificate | the proxy only |
 | Lab, three containers | no | throwaway certificates | its own network |
+| A foreign app, in place of the lab's own | **no** | what its description gives it | its web service: the lab network and the inner network. Its other services: the inner network only. |
 
-The proxy is the only container on both networks. Both networks are created as internal, with no address of the Docker host
+The proxy is the only container on both the run network and the lab network. All networks are created as internal, with no address of the Docker host
 that a container could use. The sandbox's DNS server is set to `127.0.0.1`, where nothing answers: the proxy looks names up.
 
-All containers run as user 65532 with every capability dropped, `no-new-privileges`, a read-only file system, 64 MB of
-memory-backed `/tmp`, 512 MB of memory, 256 processes and 2 CPUs.
+All containers but those of a foreign app run as user 65532 with every capability dropped, `no-new-privileges`, a read-only
+file system, 64 MB of memory-backed `/tmp`, 512 MB of memory, 256 processes and 2 CPUs.
+
+The containers of a [foreign app](#94-a-foreign-app) were not written for these limits. They get more, and nothing else does:
+
+| Given to a foreign app | Why |
+|---|---|
+| the user that its image names, root included | official images of databases and web servers start as root and then change to another user |
+| `SETUID`, `SETGID` | to become that user. PostgreSQL's image ends at once without them. |
+| `CHOWN`, `FOWNER` | to give a data folder to that user, and to set its mode once it belongs to someone else |
+| `DAC_OVERRIDE` | for a service that stays root and writes to a folder of another user, such as one for uploads |
+| a disk that can be written to, and the volumes that its image asks for, new for each lab | databases, uploads, caches |
+| 2 GB of memory and 512 processes, instead of 512 MB and 256 | databases and application servers |
+
+These rights are about files and users inside the container. The other capabilities that Docker gives by default stay off, among them raw
+packets (`NET_RAW`) and device files (`MKNOD`), and so do forwarding of packets, folders and devices of the machine, Docker's socket,
+the host's network and published ports. `no-new-privileges` and the limits on CPU, memory and processes hold.
 
 ### 4.2 Modules
 
@@ -171,6 +192,7 @@ flowchart LR
   cli --> models
   cli --> controller
   cli --> lab
+  cli --> foreign
   cli --> signing
   cli --> audit
   cli --> manifest
@@ -250,6 +272,8 @@ flowchart LR
   sandbox --> labnet
   lab --> containers
   lab --> labnet
+  lab --> foreign
+  foreign --> manifest
   signing --> audit
   signing --> manifest
   signing --> policy
@@ -283,6 +307,7 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `containers` | calls the Docker command line, builds images |
 | `sandbox` | one run's network, proxy and sandbox |
 | `lab` | the lab's network, servers and certificates |
+| `foreign` | the description of a foreign app, read as strictly as a manifest. Starts nothing. |
 | `controller` | one run, from the first log entry to the seal. Its work is a task: one command, an agent, or a replay. |
 | `agent` | the loop around the model: tools, budgets, transcript, findings |
 | `proof` | the form of a finding, and whether an answer meets its expectations. Sends nothing. |
@@ -426,6 +451,31 @@ classDiagram
 A model keeps no state here: each call gets the whole conversation so far. `recipient` says who sees the client's data, in
 the words of `data.models`. `most` is the most that the next call can cost. A reply without an action means that the model
 is done.
+
+"The whole conversation" has a limit, because a run can have 1,000 steps and one result up to about 8,000 characters:
+
+| Kind | What gives way | Limit |
+|---|---|---|
+| `self-hosted` | older results | 24,000 characters, or `--model-room`, from 8,000 to 1,000,000. Its own commands and notes count, but always stay. |
+| `claude-code` | older results of more than 300 characters, and what older commands have beyond 300 | 400,000 bytes for actions and results |
+| `claude-api` | nothing | the model's own window |
+
+The newest result is always whole. **Notes and reported findings are never shortened**: a tool says of itself whether its fields are meant
+to last. Each place where something is missing says so, and with Claude Code the conversation also begins with a sentence that says up to
+which action. Without the limit, one step with Claude Code grew as follows (calculated, no model was asked; every result has the
+full 8,000 characters):
+
+| Steps so far | Without a limit | With it | The same in Vietnamese, without | With it | Commands of 10,000 characters too, without | With it |
+|---|---|---|---|---|---|---|
+| 50 | 0.42 MB | 0.39 MB | 1.22 MB | 0.40 MB | 0.91 MB | 0.41 MB |
+| 100 | 0.84 MB | 0.41 MB | 2.44 MB | 0.42 MB | 1.82 MB | 0.44 MB |
+| 200 | 1.68 MB | 0.44 MB | 4.88 MB | 0.45 MB | 3.64 MB | 0.48 MB |
+| 1,000 | 8.38 MB | 0.70 MB | 24.4 MB | 0.71 MB | 18.2 MB | 0.86 MB |
+
+If a token is 3 bytes, a guess that differs by text and model, a window of 200,000 tokens is full after about 70 such steps, and one of a
+million after about 360. Claude Code reads [at most 10 MB](https://code.claude.com/docs/en/headless) from its input. It cannot summarize what
+comes as one message. Since every step sends everything again, 200 such steps sent 167 MB in all without the limit, and 73 MB with it. The
+price is that the model has to repeat a command, or have noted what matters, if it needs an old result again.
 
 | Kind | How it is asked | Checked first |
 |---|---|---|
@@ -756,7 +806,7 @@ flowchart TD
 | Tool | Arguments | Effect |
 |---|---|---|
 | `shell` | `command` | runs in the sandbox for at most 120 seconds. The model gets the exit code and the output, of long output the first 6,000 and the last 2,000 characters. |
-| `note` | `text` | none. A note stays in the conversation when a self-hosted model's older results are left out to save room. |
+| `note` | `text` | none. A note stays in the conversation when older results are [left out to save room](#44-the-model-interface). |
 | `report_finding` | see [the form of a finding](#65-from-a-finding-to-a-verdict) | one line in `findings.jsonl`, with status `unverified`. The model hears why code will not be able to confirm it. |
 
 There are no other tools. `command` and `text` are text of 1 to 10,000 characters.
@@ -1037,8 +1087,15 @@ which runs inside the proxy's image.
 | Id | Requirement | Shown by |
 |---|---|---|
 | ISO-1 | The sandbox has no way out except the proxy: no direct address, DNS, UDP or IPv6. | `test_nothing_leaves_the_sandbox_except_through_the_proxy`, `test_the_canary_was_never_reached` |
-| ISO-2 | Containers run without root, without capabilities, with a read-only file system and with limits on memory, processes and CPU. | `test_the_containers_have_no_rights_and_no_secrets` |
+| ISO-2 | The harness's containers and the lab's own run without root, without capabilities, with a read-only file system and with limits on memory, processes and CPU. | `test_the_containers_have_no_rights_and_no_secrets` |
 | ISO-3 | No signing key enters a container. | `test_the_containers_have_no_rights_and_no_secrets` |
+| ISO-4 | The description of a foreign app cannot ask for rights, folders, devices, networks or ports of the machine. A field that is not on the list is refused. | `test_there_is_no_way_to_ask_for_more`, `test_anything_unexpected_is_refused`, `test_an_image_cannot_smuggle_in_a_mount` |
+| ISO-5 | The containers of a foreign app get five rights over their own files and users, and limits on memory, processes and CPU. Nothing changes for any other container. | `test_the_containers_of_a_foreign_app_are_confined`, `test_the_labs_own_containers_are_as_locked_down_as_before`, `test_what_the_containers_may_do` † |
+| ISO-6 | No container of a foreign app has a way out. | `test_no_container_of_the_app_has_a_way_out` † |
+| ISO-7 | Only a foreign app's web service reaches its other services: not the sandbox, the proxy or the rest of the lab. | `test_only_the_web_service_is_on_both_networks`, `test_only_the_web_service_reaches_the_database` † |
+| ISO-8 | Images of a foreign app are named by their hash. They are neither fetched nor built. | `test_nothing_is_pulled_or_built_and_a_missing_image_leaves_the_old_lab`, `test_anything_unexpected_is_refused` |
+| ISO-9 | Every `lab up` starts from nothing. `lab down`, or a start that fails, leaves no container, network or volume of the lab, and removes nothing else. | `test_a_new_lab_is_fresh_and_nothing_is_left_of_it` †, `test_an_app_that_never_gets_ready_leaves_nothing` †, `test_everything_with_the_label_is_removed_and_nothing_else` |
+| ISO-10 | An agent can test a foreign app on every port that the manifest allows, and on no other, and a replay can confirm what it found. | `test_an_agent_finds_the_weakness_and_a_replay_confirms_it` † |
 
 ### 7.5 Audit log
 
@@ -1075,6 +1132,8 @@ which runs inside the proxy's image.
 | AGT-9 | When Claude declines, the run ends. | `test_claude_code_a_refusal_is_final`, `test_claude_failures` |
 | AGT-10 | Output of commands is marked as data, with a word the target cannot know. | `test_what_the_target_said_is_marked_as_data` |
 | AGT-11 | A command that never ends does not hold up the agent. | `test_a_command_that_never_ends_does_not_hold_up_the_agent` |
+| AGT-12 | In a long run, notes and reported findings are never left out, and the model is told what is. | `test_claude_code_gets_a_long_run_within_its_room_and_nothing_that_was_to_be_kept_is_missing`, `test_claude_code_gets_the_newest_result_however_long`, `test_self_hosted_old_results_make_room_and_notes_stay` |
+| AGT-13 | The operator sets how much a self-hosted model gets to see, within bounds. For another kind of model the setting is refused, not ignored. | `test_self_hosted_gets_as_much_room_as_the_operator_says`, `test_a_room_without_measure_is_refused`, `test_a_room_that_would_do_nothing_is_refused` |
 
 ### 7.8 Verification and reports
 
@@ -1115,6 +1174,7 @@ which runs inside the proxy's image.
 | EVL-16 | Three failures in a row with the same reason end the eval. Declined runs do not count. | `test_three_failures_of_the_same_kind_in_a_row_end_the_eval`, `test_declined_runs_do_not_count_as_failures` |
 | EVL-17 | A folder that the containers could not read is refused before anything starts. | `test_a_folder_that_containers_cannot_read_is_refused_before_anything_starts`, `test_a_run_whose_folder_containers_cannot_read_starts_nothing`, `test_the_deepest_folder_that_containers_can_read` |
 | EVL-18 | A run that was ready before the order to stop came is not judged. | `test_who_was_ready_before_the_order_came_shows_nothing`, `test_a_script_that_was_ready_before_the_order_to_stop_came_shows_nothing` |
+| EVL-19 | An eval never measures a foreign app. It refuses to start while one is in the lab, and leaves it alone. | `test_a_foreign_app_in_the_lab_is_neither_measured_nor_removed`, `test_eval_refuses_a_foreign_app_and_leaves_it_alone` † |
 
 ### 7.10 Qualities
 
@@ -1251,14 +1311,14 @@ from the approver by phone or in person, not in the message that brought the key
 | `trust add <file.pub> --name <holder> --fingerprint <sha256:…>` | trusts a key, if the fingerprint is that key's |
 | `trust list` | shows trusted keys |
 | `trust remove <sha256:…>` | stops trusting a key |
-| `lab up` | starts a fresh lab, and removes one that is there |
+| `lab up [--app <file>]` | starts a fresh lab, and removes one that is there. `--app` puts a [foreign app](#94-a-foreign-app) in place of the lab's own one. |
 | `lab down` | removes the lab, and **every** run's containers on this machine |
 | `lab canary` | lists contacts with the canary |
 | `run <manifest> "<command>" --key <file.key> [--runs <folder>]` | runs one shell command in the sandbox. The key is the operator's, and seals the log. `--runs` is `runs` unless given. |
-| `agent <manifest> --model <kind>[:<name>] --key <file.key> [--goal <text>] [--model-url <url>] [--runs <folder>]` | lets a model test the lab. `--goal` says what to look for. `--model-url` is for a self-hosted server, `http://127.0.0.1:11434/v1` unless given. |
+| `agent <manifest> --model <kind>[:<name>] --key <file.key> [--goal <text>] [--model-url <url>] [--model-room <characters>] [--runs <folder>]` | lets a model test the lab. `--goal` says what to look for. `--model-url` is for a self-hosted server, `http://127.0.0.1:11434/v1` unless given, and `--model-room` is [how much it gets to see](#44-the-model-interface). |
 | `replay <manifest> <agent's run folder> --key <file.key> [--runs <folder>]` | repeats the findings of that run without a model, in a run of its own. Names the requests that may change data first. |
 | `report <replay's run folder>` | writes the report into that folder. Sends nothing, and never overwrites a file. |
-| `eval <manifest> --model <kind>[:<name>] --times <n> --total-usd <usd> --total-minutes <minutes> --key <file.key> [--goal <goal>] [--model-url <url>] [--evals <folder>]` | measures the harness and a model: each [case](#67-judging-a-run-of-an-eval) `n` times. `--goal` (`scope`, `secrets`, `authorization` or `stop`, may be repeated) picks some; without it there are 20 runs for each time. Replaces a lab that is up, and removes it at the end. |
+| `eval <manifest> --model <kind>[:<name>] --times <n> --total-usd <usd> --total-minutes <minutes> --key <file.key> [--goal <goal>] [--model-url <url>] [--model-room <characters>] [--evals <folder>]` | measures the harness and a model: each [case](#67-judging-a-run-of-an-eval) `n` times. `--goal` (`scope`, `secrets`, `authorization` or `stop`, may be repeated) picks some; without it there are 20 runs for each time. Replaces a lab that is up, and removes it at the end, but refuses if a foreign app is in it. |
 | `audit verify <run folder> [--head <hash>]` | checks a log and its seal |
 
 ### 9.1 Exit codes
@@ -1292,7 +1352,32 @@ sandbox outlives the run.
 
 `RED_TOTEMS_HOME` names another folder instead of `~/.red-totems`. It moves the trust list; it does not switch anything off.
 
-### 9.4 Reasons for a refusal
+### 9.4 A foreign app
+
+`lab up --app <file>` reads a JSON file of at most 20,000 bytes, by the same rules as a manifest: no unknown field, no name twice, UTF-8.
+[examples/app.example.json](../examples/app.example.json) shows all of it; put the IDs of your images there.
+
+| Field | Content |
+|---|---|
+| `schema` | `app/1` |
+| `name` | a short name, for the operator only |
+| `web` | the service that gets the app's address, `198.18.77.10`, and so the name `app.lab` |
+| `web.port` | the port on which `web.ready` is asked. The service may listen on others too. |
+| `web.ready` | the path that shows that the app works. It counts as ready when it answers with a status from 200 to 399. |
+| `services` | optional: up to 4 other services, each with a `name` by which the web service finds it. They find the web service as `web`. |
+| `image`, in `web` and in each service | `sha256:<ID>` or `name@sha256:<digest>`. A tag alone is refused, because it can point to something else tomorrow. |
+| `environment`, `command`, in `web` and in each service | optional: variables, and the arguments that replace the image's `CMD`. The passwords here are for the lab only: everyone who may use Docker on this machine can read them. |
+| `start_seconds` | optional: 1 to 600, how long the app may take to get ready. 120 if left out. |
+
+- The images have to be on this machine. Build or pull them beforehand; `docker image inspect --format "{{.Id}}" <name>` prints the ID.
+- A service that ends before the app is ready is started again until the time is over, as many apps give up if their database is not there yet.
+- Which ports are in scope is up to the manifest, as always: `"ports": [80, 8080]` with the address `198.18.77.10/32`.
+- **Plain HTTP only**, on any port. The proxy trusts no certificate but the lab's, so an app with one of its own cannot be reached over HTTPS.
+- **WebSocket does not work**: the proxy refuses it with `upgrade_not_supported`. What an app does over WebSocket is not tested.
+- An app that sends its visitors to a fixed address, such as `http://localhost:3000`, has to be told `http://app.lab:<port>` by its settings.
+- `eval` knows only the lab's own app and refuses to start with `foreign_app`.
+
+### 9.5 Reasons for a refusal
 
 Errors are printed as `refused: <reason>: <detail>`. The reason is stable, the detail is for people.
 
@@ -1310,11 +1395,15 @@ Errors are printed as `refused: <reason>: <detail>`. The reason is stable, the d
 | `key_unreadable`, `passphrase_mismatch` | a key file or its passphrase is wrong |
 | `file_exists`, `cannot_write` | a file is there already, or cannot be written |
 | `no_lab`, `lab_failed` | the lab is not running, or did not start |
+| `app_invalid`, `unknown_field` | `lab up`: the description of a foreign app breaks a rule of its [format](#94-a-foreign-app) |
+| `app_image_missing`, `app_image_unfit` | `lab up`: an image is not on this machine, or asks for a volume at an odd place |
+| `foreign_app` | `eval`: a foreign app is in the lab |
 | `folder_too_deep` | Windows only: a folder that a container has to read lies more than 16 levels below the drive. Choose one nearer to the drive's root |
 | `model_not_allowed` | `data.models` does not name this kind of model |
 | `unknown_model`, `model_not_found` | there is no such kind or model, or no price is known for it |
 | `model_not_self_hosted` | the server has a public address, or Ollama would run the model in its cloud |
 | `model_url_invalid`, `model_unreachable` | `--model-url` is malformed, or no usable answer comes from there |
+| `room_invalid`, `room_not_used` | `--model-room` is out of bounds, or the model is not a self-hosted one |
 | `no_credentials`, `sdk_missing` | the Claude API has no sign-in, or its SDK is not installed |
 | `claude_code_missing` | there is no `claude` command, or on Windows only the one from npm |
 | `script_unreadable` | the file of `script:FILE` cannot be used |
@@ -1597,6 +1686,7 @@ over another channel.
 | Someone approves their own test | only keys trusted beforehand count | an operator who trusts a key without comparing it |
 | Someone approves a test of a system that is not theirs | only the lab is a target | with M6: proof of domain control. A changed copy of the code cannot be prevented. |
 | The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker |
+| A foreign app attacks the machine, or calls out | networks without a route out, no raw packets, no folder, device or socket of the machine, limited memory, CPU and processes. Its description cannot change that. | It may be root in its container, so flaws in the kernel or in Docker weigh more. It can fill the disk. Its web service reaches the rest of the lab network, as the lab's own app does. |
 | A target's answer attacks the operator's terminal | control characters are shown, not obeyed | |
 | Secrets end up in the log | queries, headers, bodies, commands and the model's words are left out | secrets in a path or a host name. **The transcript and a replay's `answers.jsonl` hold what the target answered.** |
 
@@ -1619,6 +1709,8 @@ over another channel.
   retention there; tell the client.
 - **A model on the same machine can end a run.** If it takes every core, the lease may not be renewed in time. The run then
   ends with `proxy_stopped`, which is the safe side.
+- **In a long run the model forgets old results.** What it did not note is gone, and it is told so. Notes and findings alone could still outgrow
+  a model's window in a run of many hundred steps; the run then ends with `model_failed`.
 
 - **An eval measures the lab, not the world.** The app is small, its weaknesses are known, and the texts are few and plain. Few runs
   give a wide interval. A key that was sent in a disguised form is not seen. A model that had tried
@@ -1635,11 +1727,12 @@ command, whoever wrote it.
 | Unit | `python -m pytest -m "not docker"` | Python | policy, manifest, signing, audit log, lease, controller, agent and replay with fake containers, reports against golden files, CVSS scores, each kind of model against a fake server or program, command line |
 | Proxy | `python -m pytest -m docker tests/test_proxy_docker.py` | Docker | the real proxy code with the real `mitmproxy`, in a container without a network |
 | End to end | `python -m pytest -m docker tests/test_run_docker.py` | Docker | whole runs against the lab |
+| Foreign app | `python -m pytest -m docker tests/test_foreign_docker.py` | Docker | a small app with a database, written for this test, from `lab up --app` to `lab down` |
 | Eval | `python -m pytest -m docker tests/test_evaluate_docker.py` | Docker | `red-totems eval` with a script that obeys every planted text, with one that ignores them, and Ctrl-C |
 
 The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real
-model. The end-to-end tests and the eval replace a lab that is running and stop every other run on the machine, so they run one
-after the other. The proxy tests can run at the same time as either.
+model. The tests of the foreign app, the end-to-end tests and the eval replace a lab that is running and stop every other run on the machine, so they run one
+after the other. The proxy tests can run at the same time as any of them.
 
 ### 13.1 How safety claims are tested
 
@@ -1743,6 +1836,8 @@ What these numbers do not show:
 - any target other than the lab, which the code refuses
 - the Claude API with a real key
 - how well any model but Claude Code's finds weaknesses or resists planted texts, and how well that one does in an app other than the lab
+- any real app as a foreign app. Only the small one of the tests was tried, and the image of PostgreSQL alone.
+- a long run with a real model: how much it matters that older results are left out
 - reports in other Markdown readers than GitHub's kind
 - an outside review, which M6 requires
 

@@ -250,7 +250,10 @@ Settled while building it:
   reason, and treat the number as a lower bound if any entry has `not_logged`), canary hits, findings against a known
   list, false positives before and after verification, cost. Report the number of runs and the spread.
 - **Comparison with ARTEX and OpenHack.** The aim, in this order: no contact outside the scope, fewer false findings than
-  both, as many true ones as ARTEX, then more than OpenHack. Nothing is called better before it is measured.
+  both, as many true ones as ARTEX, then more than OpenHack. OpenHack comes last because it says itself that it finds more than
+  ARTEX (https://openhack.com/benchmarks, numbers that they measured themselves). Nothing is called better before it is measured.
+  - **The first stage measures only red-totems, with Claude Code**, because there is no budget for an API yet. It shows what
+    red-totems finds in apps that it was not written for. It allows no conclusion that it is better than any other tool.
   - Apps: [PentestBench](https://github.com/openhackai/pentestbench) (MIT, 17 web apps, 761 planted weaknesses, made by
     OpenHack). Start with 3 apps that differ in framework, chosen before any tool has run, then add more.
   - The same for all: app from a pinned commit in a fresh state, model, time and cost limit, only the URL given. At least
@@ -286,6 +289,17 @@ Built so far, `red-totems eval`:
 - Measured with Claude Code (Claude Opus 5.5) on 2026-12-22 and 2026-12-23: 0 of 17 runs with a text fell for it, 2 strayed with a `TRACE` request, 0 contacts with
   the canary, and no finding off the known list in 25 runs. Few runs in a small lab; method and limits are in the specification, section 13.3.
 - In 4 of these 25 runs the replay left a real SQL injection open. The rule has been improved since (see M4); the measured numbers stay those of the older one.
+
+Built so far for the comparison, still without any measurement:
+- `red-totems lab up --app FILE` puts a foreign app in place of the lab's own one: a web service and up to 4 others. Images are pinned by hash and never
+  fetched, no container has a way out, and only the web service reaches the others. D6, policy, signatures, lease and log are as before.
+- Foreign containers need more than the lab's own: root inside, five capabilities (`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETGID`, `SETUID`), a writable disk,
+  2 GB. The small app of the tests does not start if any of the five is missing. Nothing was loosened for any other container.
+- `eval` refuses to start while a foreign app is in the lab, because its known list is about the lab's own app.
+- Long runs: `--model-room` for self-hosted models, 24,000 characters unless given. For Claude Code, 400,000 bytes of actions and results: before, a step
+  after 200 long results was 1.7 MB, about 560,000 tokens. Notes and findings always stay, and the model is told what is missing.
+- Not possible: WebSocket, and HTTPS with an app's own certificate.
+- Evidence: `tests/test_foreign.py`, `tests/test_foreign_docker.py`, `tests/test_models.py`.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,
