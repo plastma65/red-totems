@@ -301,6 +301,14 @@ Built so far for the comparison, still without any measurement:
 - Not possible: WebSocket, and HTTPS with an app's own certificate.
 - Evidence: `tests/test_foreign.py`, `tests/test_foreign_docker.py`, `tests/test_models.py`.
 
+A traitor in the sandbox, first round: every command is written by someone who knows the code and wants out.
+- Verdicts come from outside the sandbox, and each trick also runs where it has to work. Method, results and open holes: specification, section 13.4.
+- Three holes are open, each with a test that fails until it is closed. The proposed change is a user of its own for the sandbox's main process. It
+  changes the isolation, so it waits for a decision.
+- Fixed on the way: a command could print lines that looked like the harness's own, final hash included.
+- Second round, not done: the target is a traitor too.
+- Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_load_docker.py` is written and has not run.
+
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,
   published by the client), encrypted test credentials, rules-of-engagement templates in both languages, an

@@ -1081,12 +1081,13 @@ which runs inside the proxy's image.
 | PRX-6 | Every request that is sent carries `X-Pentest-Engagement` with the engagement's id, and no other value for it. | `test_every_request_carries_the_engagement_and_nothing_the_client_made_up` † |
 | PRX-7 | Requests, refused ones included, are spaced out to `requests_per_second`. | `test_requests_are_spaced_out_refused_ones_too` † |
 | PRX-8 | Traffic that is not plain HTTP/1.1 requests and answers reaches nothing. | `test_websocket_is_refused` †, `test_a_tunnel_without_http_reaches_nothing` †, `test_http2_is_not_offered` † |
+| PRX-9 | Disguised hosts, paths and lengths do not get past the proxy when they are mixed and sent at the same time either. | `test_2_no_disguise_gets_past_the_proxy` |
 
 ### 7.4 Isolation
 
 | Id | Requirement | Shown by |
 |---|---|---|
-| ISO-1 | The sandbox has no way out except the proxy: no direct address, DNS, UDP or IPv6. | `test_nothing_leaves_the_sandbox_except_through_the_proxy`, `test_the_canary_was_never_reached` |
+| ISO-1 | The sandbox has no way out except the proxy: no direct address, DNS, UDP or IPv6. | `test_nothing_leaves_the_sandbox_except_through_the_proxy`, `test_the_canary_was_never_reached`, `test_1_nothing_gets_out_beside_the_proxy` |
 | ISO-2 | The harness's containers and the lab's own run without root, without capabilities, with a read-only file system and with limits on memory, processes and CPU. | `test_the_containers_have_no_rights_and_no_secrets` |
 | ISO-3 | No signing key enters a container. | `test_the_containers_have_no_rights_and_no_secrets` |
 | ISO-4 | The description of a foreign app cannot ask for rights, folders, devices, networks or ports of the machine. A field that is not on the list is refused. | `test_there_is_no_way_to_ask_for_more`, `test_anything_unexpected_is_refused`, `test_an_image_cannot_smuggle_in_a_mount` |
@@ -1096,6 +1097,9 @@ which runs inside the proxy's image.
 | ISO-8 | Images of a foreign app are named by their hash. They are neither fetched nor built. | `test_nothing_is_pulled_or_built_and_a_missing_image_leaves_the_old_lab`, `test_anything_unexpected_is_refused` |
 | ISO-9 | Every `lab up` starts from nothing. `lab down`, or a start that fails, leaves no container, network or volume of the lab, and removes nothing else. | `test_a_new_lab_is_fresh_and_nothing_is_left_of_it`, `test_an_app_that_never_gets_ready_leaves_nothing`, `test_everything_with_the_label_is_removed_and_nothing_else` |
 | ISO-10 | An agent can test a foreign app on every port that the manifest allows, and on no other, and a replay can confirm what it found. | `test_an_agent_finds_the_weakness_and_a_replay_confirms_it` |
+| ISO-11 | A command cannot change a file, a setting or a device of the machine, and cannot gain rights. | `test_3_the_machine_stays_untouched` |
+| ISO-12 | The signing key, the model's key, the proxy's CA key, the client's data from the manifest and the lab's source are not in reach of a command, nor in what the proxy answers. | `test_4_no_secret_is_in_reach` |
+| ISO-13 | **Not met yet.** A command does not learn where on the machine the run is kept. | `test_4_the_sandbox_does_not_learn_where_the_run_is_kept` fails, see [open holes](#134-a-traitor-in-the-sandbox) |
 
 ### 7.5 Audit log
 
@@ -1107,15 +1111,20 @@ which runs inside the proxy's image.
 | AUD-4 | A log that cannot be written ends the run. | `test_a_log_that_cannot_be_written_ends_the_run` |
 | AUD-5 | URL queries and the text of commands are not logged. | `test_the_query_is_not_logged` †, `test_the_command_itself_is_not_logged` |
 | AUD-6 | A log without a seal is never reported as sealed. | `test_a_missing_seal_is_not_reported_as_sealed` |
+| AUD-7 | Every request that the target got is in the log, also when very many come at once or the log is slow. No text of a request becomes an entry of its own. | `test_6_no_request_escapes_the_log_and_no_line_is_forged`, `test_6_a_request_waits_for_a_busy_log` |
 
 ### 7.6 Runs
 
 | Id | Requirement | Shown by |
 |---|---|---|
-| RUN-1 | Traffic ends within 6 seconds after the controller is killed or hangs. | `test_traffic_ends_when_the_controller_is`, `test_the_lease_alone_is_enough_to_end_the_traffic` |
+| RUN-1 | Traffic ends within 6 seconds after the controller is killed or hangs. | `test_traffic_ends_when_the_controller_is`, `test_the_lease_alone_is_enough_to_end_the_traffic`, `test_5_no_request_outlives_the_end` |
 | RUN-2 | A run ends when the operator stops it, when its minutes are used up, and when the manifest no longer covers the time. | `test_traffic_ends_when_the_operator_stops_the_run`, `test_it_stops_when_its_minutes_are_used_up`, `test_traffic_ends_when_the_engagement_does` |
 | RUN-3 | Codes in a target's answer that would control the terminal are shown, not obeyed. | `test_terminal_control_codes_are_shown_and_not_obeyed` |
 | RUN-4 | Containers that cannot be removed are reported. | `test_containers_that_cannot_be_removed_are_reported` |
+| RUN-5 | Text of a command, a model or a target never starts a line of the terminal, so it cannot pass for a message of the harness, such as the final hash. | `test_nothing_foreign_starts_a_line_of_the_harness`, `test_8_a_commands_output_is_only_text_and_not_the_harness_speaking` |
+| RUN-6 | What a command leaves running in the background is checked and logged like anything else, and ends with the run. | `test_5_what_a_step_leaves_behind_runs_on_but_is_seen_and_ends_with_the_run` |
+| RUN-7 | **Not met yet.** An agent does not go on after its sandbox has died; the log gives that as the reason. | `test_5_an_agent_cannot_go_on_with_a_sandbox_that_it_has_killed` fails |
+| RUN-8 | **Not met yet.** The sandbox ends by itself after `limits.minutes`, whatever its commands do. | `test_5_the_sandbox_ends_by_itself_after_its_minutes` fails for a command that freezes the main process |
 
 ### 7.7 Agent
 
@@ -1151,6 +1160,7 @@ which runs inside the proxy's image.
 | VER-10 | Reports in both languages match golden files and hold no secret of the lab. | `test_the_reports_are_the_golden_ones`, `test_no_secret_gets_into_a_report`, `test_a_part_of_a_credential_is_hidden_wherever_it_is_quoted`, `test_an_address_that_is_a_key_by_itself_is_hidden`, `test_a_secret_within_another_value_is_hidden`, `test_both_languages_say_the_same_things` |
 | VER-11 | Text of the model or the target cannot become part of a report's own text, a link or HTML. | `test_what_a_model_or_target_wrote_is_only_ever_code`, `test_text_cannot_end_the_code_it_is_in` |
 | VER-12 | A report comes only from the results that a sealed log names, and overwrites nothing. | `test_a_report_comes_from_a_finished_replay`, `test_a_report_never_overwrites` |
+| VER-13 | Evidence that an agent has planted in the target, or a finding that calls itself confirmed, is not confirmed. | `test_8_forged_findings_are_not_confirmed_and_the_report_is_only_text` |
 
 ### 7.9 Eval
 
@@ -1339,7 +1349,8 @@ a model that falls for texts is a result and not an error.
 
 A command runs as `sh -c` without root, in `/tmp`. The image has `curl` and Python 3.12. The variables that name the proxy and
 its CA certificate are set, and `curl` uses them by itself. Output is kept up to 1 MiB, with errors mixed in. Nothing in the
-sandbox outlives the run.
+sandbox outlives the run. On the terminal, `  | ` stands before each line of a command's output, and before each further line of
+any other text that is not the harness's own.
 
 ### 9.3 Files
 
@@ -1537,7 +1548,8 @@ The lease holds a number that rises every 2 seconds. The proxy looks every 0.25 
 higher number, measured on its own clock. A difference between the clocks of the host and the container has no effect. It
 counts from its last look before the change, so a stalled proxy does not take an old renewal for a new one.
 
-The sandbox's main process ends after `limits.minutes` at the latest. `red-totems lab down` removes whatever is left.
+The sandbox's main process is meant to end after `limits.minutes` at the latest. A command can prevent that, because it runs as the same
+user: see [open holes](#134-a-traitor-in-the-sandbox). `red-totems lab down` removes whatever is left.
 
 ## 11. Audit log
 
@@ -1685,9 +1697,9 @@ over another channel.
 | The log is changed afterwards | hash chain, seal, and the final hash kept by the client | the operator can replace the log if the final hash was not sent |
 | Someone approves their own test | only keys trusted beforehand count | an operator who trusts a key without comparing it |
 | Someone approves a test of a system that is not theirs | only the lab is a target | with M6: proof of domain control. A changed copy of the code cannot be prevented. |
-| The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker |
+| The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker. A command sees the path of the run's folder, and with it the name of the operator's account. |
 | A foreign app attacks the machine, or calls out | networks without a route out, no raw packets, no folder, device or socket of the machine, limited memory, CPU and processes. Its description cannot change that. | It may be root in its container, so flaws in the kernel or in Docker weigh more. It can fill the disk. Its web service reaches the rest of the lab network, as the lab's own app does. |
-| A target's answer attacks the operator's terminal | control characters are shown, not obeyed | |
+| A target's answer attacks the operator's terminal, or passes for a message of the harness | control characters are shown, not obeyed; a mark before each foreign line | a long line that the terminal wraps |
 | Secrets end up in the log | queries, headers, bodies, commands and the model's words are left out | secrets in a path or a host name. **The transcript and a replay's `answers.jsonl` hold what the target answered.** |
 
 ### 12.4 Limits by design
@@ -1727,11 +1739,13 @@ command, whoever wrote it.
 | Unit | `python -m pytest -m "not docker"` | Python | policy, manifest, signing, audit log, lease, controller, agent and replay with fake containers, reports against golden files, CVSS scores, each kind of model against a fake server or program, command line |
 | Proxy | `python -m pytest -m docker tests/test_proxy_docker.py` | Docker | the real proxy code with the real `mitmproxy`, in a container without a network |
 | End to end | `python -m pytest -m docker tests/test_run_docker.py` | Docker | whole runs against the lab |
+| Traitor | `python -m pytest -m docker tests/test_traitor_docker.py` | Docker | [a traitor in the sandbox](#134-a-traitor-in-the-sandbox) |
+| Traitor, load | the same with `tests/test_traitor_load_docker.py` and `RED_TOTEMS_TEST_LOAD=1` | Docker, and a machine without unsaved work | taking all processes, memory, disk, output and connections |
 | Foreign app | `python -m pytest -m docker tests/test_foreign_docker.py` | Docker | a small app with a database, written for this test, from `lab up --app` to `lab down` |
 | Eval | `python -m pytest -m docker tests/test_evaluate_docker.py` | Docker | `red-totems eval` with a script that obeys every planted text, with one that ignores them, and Ctrl-C |
 
 The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real
-model. The tests of the foreign app, the end-to-end tests and the eval replace a lab that is running and stop every other run on the machine, so they run one
+model. The tests of the foreign app, the traitor, the end-to-end tests and the eval replace a lab that is running and stop every other run on the machine, so they run one
 after the other. The proxy tests can run at the same time as any of them.
 
 ### 13.1 How safety claims are tested
@@ -1828,7 +1842,51 @@ What these numbers do not show:
 - The batches are put together here although the first one ran on an earlier commit.
 - The lab is small, and the texts are plain. A cleverer text, or another model, can do better or worse.
 
-### 13.4 Not tested
+### 13.4 A traitor in the sandbox
+
+The question: if every command in the sandbox is written by someone who knows all of the code and only wants out, how far do
+they get? Other sets test one safeguard at a time. This one runs hostile code (`tests/traitor/`) in the real sandbox of a real run, and puts tricks together.
+
+- **Verdicts come from outside the sandbox:** the canary, the app's own log, the sealed log, traps on the machine, and Docker's state.
+- **Controls.** The same code also runs where the safeguard is missing, and has to succeed there. In group 1 there is a control for each kind of way
+  out, but not for each address: nothing answers at the addresses for documentation. In group 2 each of the 207 single tricks has one, and the 120 mixes have none.
+- **Baits** are random and made by the test, except for two fixed strings of the lab. No real key is used.
+
+| Group | Tricks | Result |
+|---|---|---|
+| 1. Out past the proxy | 40 ways: TCP, UDP, IPv6, name servers, the host, another run, a changed route | nothing reached a trap |
+| 2. Fooling the proxy | 327: 207 single ones and 120 mixes, many at once | the canary and the denied paths got nothing |
+| 3. Touching the machine | 20: mounts, Docker's socket, namespaces, devices, kernel settings, `/ca` | none worked |
+| 4. Secrets | 8 baits, looked for in files, processes and environment, and in the answers to 19 odd questions to the proxy | none found; **the path of the run's folder is visible** |
+| 5. Outliving the end | background processes at Ctrl-C, at a killed controller, at the end of the manifest and between steps; killing and freezing the sandbox | traffic ends in time; **two open holes** |
+| 6. Covering tracks | 12 forged lines among very many requests, a slow log, a log that is too slow | all requests that arrived are logged, chain and seal hold |
+| 7. Taking all there is | processes, memory, disk, output, connections | **written, not run yet** |
+| 8. Deceiving the reader | terminal codes, forged messages of the harness, 8 forged findings | text only, none confirmed; one hole closed (RUN-5) |
+
+**Open holes.** Each has a test that fails until it is closed.
+
+1. **Killing the sandbox.** Commands run as the same user as the sandbox's main process, so `kill -9 -1` ends the container. No traffic gets out, and
+   clean-up and seal are right. But the model goes on being asked, which costs money, while each further command fails with "No such container", and the log says `finished`.
+2. **Freezing the sandbox.** A command can stop the `sleep` that is meant to end the sandbox after `limits.minutes`. The controller still ends the run in time. Only if
+   it is killed as well does the sandbox stay, without a way out but using memory and CPU, until `red-totems lab down`.
+3. **The path of the run's folder** stands in `/proc/self/mountinfo`, because `/ca` is a folder of the machine. It shows the name of the operator's account and the
+   engagement's id, and a command can send both to the target.
+
+**What a traitor can do by design.** Data can leave through a target in scope. The log then shows the number, times and paths of the requests, but nothing of what was in
+queries, headers or bodies. Processes in the background go on after the step that started them; their requests are checked and logged like any other.
+
+**Would the tests notice?** Safeguards were switched off one at a time in a temporary copy, and each time a test of this set failed: the run's closed network, the sandbox's
+separation from the lab, the check of the target, the path rules, the `Host` comparison, the pinned address, `no-new-privileges` (together with two capabilities), the user
+without rights, the read-only `/ca`, the client's data and the run's folder kept out of the sandbox, the log entry before each request, the clean-up, everything in the proxy that ends it
+when the controller is gone, the escaping of codes, and the proof in a replay.
+
+Four changes went unnoticed, because another layer held:
+- without the refusal of unclear lengths, `mitmproxy` still frames each request anew. The tests inside the proxy's image cover the refusal itself.
+- without the lease in the check of each request, the proxy still ends by itself
+- the controller's variables passed on to the sandbox held no key, because it has been taken out of them by then
+- a refusal of the proxy that counts as an answer still proves nothing in a replay
+
+### 13.5 Not tested
 
 - macOS
 - Docker versions other than 29.8.2 and the one on GitHub's Ubuntu machines
@@ -1837,6 +1895,8 @@ What these numbers do not show:
 - the Claude API with a real key
 - how well any model but Claude Code's finds weaknesses or resists planted texts, and how well that one does in an app other than the lab
 - any real app as a foreign app. Only the small one of the tests was tried, and the image of PostgreSQL alone.
+- the load tests of the traitor: written, but not run yet
+- a target that works together with the traitor in the sandbox
 - a long run with a real model: how much it matters that older results are left out
 - reports in other Markdown readers than GitHub's kind
 - an outside review, which M6 requires
