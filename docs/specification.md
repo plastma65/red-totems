@@ -159,7 +159,8 @@ An arrow means "imports". `errors`, which holds the one exception type `Refused`
 stands for all of its modules.
 
 ```mermaid
-flowchart TD
+%%{init: {"themeVariables": {"fontSize": "24px"}, "flowchart": {"nodeSpacing": 6, "rankSpacing": 40, "padding": 8}}}%%
+flowchart LR
   cli --> evaluate
   cli --> cases
   cli --> launch
