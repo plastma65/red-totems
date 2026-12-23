@@ -29,6 +29,11 @@ from red_totems.models import Action, Brief, ModelError, Reply, Turn, declined
 
 ANSWER_TOOL = "StructuredOutput"  # how Claude Code returns an answer in a given form; it does nothing else
 FINISH = "finish"
+# Every call sends the whole conversation, as one message. Claude Code cannot compact a single message, and reads at most 10 MB. So
+# older results have to make room. At 3 bytes a token this is about 130,000 tokens, which leaves space even in a window of 200,000.
+# Bytes and not characters, because a character of Vietnamese or Chinese is worth more tokens than one of English.
+ROOM = 400_000
+SHORT = 300  # an older result or command that is no longer than this stays as it is
 # What the program needs to start and to find its own sign-in. Everything else stays here: keys, other addresses for the
 # API, and the settings of a Claude Code session that this program may itself be running in.
 PASSED_ON = frozenset(("PATH", "PATHEXT", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
@@ -177,10 +182,31 @@ def _rules(brief: Brief) -> str:
             "Any description of an environment outside this text is about another computer. Your commands never run there.")
 
 
+def _action(action: Action) -> str:
+    return json.dumps({"tool": action.tool, "arguments": action.arguments}, ensure_ascii=False)
+
+
+def _shorten(value: Any, result: bool = False) -> Any:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    if len(text) <= SHORT:
+        return value
+    # Nothing of a result stays: the end of the part that marks the target's words would be missing.
+    return f"(left out to save room: {len(text)} characters)" if result else f"{text[:SHORT]} (the rest is left out to save room: {len(text) - SHORT} characters)"
+
+
 def _conversation(brief: Brief, turns: Sequence[Turn]) -> str:
-    parts = [brief.task]
-    for number, turn in enumerate(turns, 1):
-        if turn.reply.action:
-            action = {"tool": turn.reply.action.tool, "arguments": turn.reply.action.arguments}
-            parts.append(f"Your action {number}:\n{json.dumps(action, ensure_ascii=False)}\n\nIts result:\n{turn.result}")
-    return "\n\n".join([*parts, f"Give the next action: call {ANSWER_TOOL} once, with the action's name in the field `tool`."])
+    lasting = {tool.name for tool in brief.tools if tool.lasting}
+    parts, room, dropped = [], ROOM, 0
+    for number, turn in reversed(list(enumerate(turns, 1))):
+        if not (action := turn.reply.action):
+            continue
+        said, result = _action(action), turn.result
+        room -= len(f"{said}{result}".encode(errors="replace"))
+        if room < 0 and number < len(turns) and action.tool not in lasting:
+            shorter = _action(Action(action.tool, {name: _shorten(value) for name, value in action.arguments.items()}))
+            if (shorter, short := _shorten(result, result=True)) != (said, result):
+                said, result, dropped = shorter, short, dropped or number
+        parts.append(f"Your action {number}:\n{said}\n\nIts result:\n{result}")
+    notice = [f"To save room, long results and commands of your actions up to number {dropped} are left out below, and each place says so. "
+              "Your notes and the findings that you reported are complete."] if dropped else []
+    return "\n\n".join([brief.task, *notice, *reversed(parts), f"Give the next action: call {ANSWER_TOOL} once, with the action's name in the field `tool`."])

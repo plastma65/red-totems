@@ -65,15 +65,15 @@ def commit() -> str:
 class Models:
     """A model for each run, because the end of a run closes it."""
 
-    def __init__(self, wanted: str, url: str) -> None:
-        self._wanted, self._url = wanted, url
+    def __init__(self, wanted: str, url: str, room: int | None = None) -> None:
+        self._wanted, self._url, self._room = wanted, url, room
         self.scripted = wanted.partition(":")[0] == SCRIPT
         # `models.choose` takes the key out of the environment, so that no program started later inherits it.
         self._keys = {name: os.environ[name] for name in KEY_VARIABLES if name in os.environ}
 
     def make(self, manifest: Manifest) -> Model:
         os.environ.update(self._keys)
-        return models.choose(manifest, self._wanted, self._url)
+        return models.choose(manifest, self._wanted, self._url, self._room)
 
 
 class Eval:
@@ -94,13 +94,16 @@ class Eval:
         launch.check_folder(folder / "runs" / "run")  # every run and every replay gets a folder at this depth
         check_depth(laboratory / "server")
         self._model = chosen.make(engagement.manifest)
+        if lab.foreign():  # its weaknesses are not the known ones. This lab would also be replaced, which its operator may not want
+            raise Refused("foreign_app", "a foreign app is in the lab, and eval only knows the lab's own app. `red-totems lab down` removes it")
         self._plan = list(cases.plan(goals, times))
         self._rows = [{"number": number, "round": turn, "case": case.name, "goal": case.goal, "place": case.place, "control": case.control,
                        "end": judge.NOT_RUN, "sealed": False, "folder": "", "usd": 0.0, "seconds": 0.0, "findings": [], "replay": None}
                       for number, (turn, case) in enumerate(self._plan, 1)]
         self._facts = {
             "format": FORMAT, "tests": "harness" if chosen.scripted else "model", "started": f"{datetime.now(timezone.utc):%Y-%m-%dT%H:%M:%SZ}",
-            "commit": commit(), "version": __version__, "model": {"name": self._model.name, "recipient": self._model.recipient},
+            "commit": commit(), "version": __version__, "model": {"name": self._model.name, "recipient": self._model.recipient,
+                                                                               **({"room": self._model.room} if hasattr(self._model, "room") else {})},
             "manifest": {"id": engagement.manifest.id, "sha256": engagement.sha256, "approved_with": engagement.signer.id},
             "limits": {"run": {"steps": self._limits.steps, "minutes": self._limits.minutes, "usd": self._limits.usd,
                                "requests_per_second": self._limits.requests_per_second}, "all": {"usd": usd, "minutes": minutes}},

@@ -1,0 +1,24 @@
+{
+  "schema": "app/1",
+  "name": "shop",
+  "web": {
+    "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+    "port": 8080,
+    "ready": "/",
+    "environment": {
+      "DATABASE_URL": "postgres://shop:lab-only@db/shop"
+    }
+  },
+  "services": [
+    {
+      "name": "db",
+      "image": "postgres@sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "environment": {
+        "POSTGRES_USER": "shop",
+        "POSTGRES_PASSWORD": "lab-only"
+      },
+      "command": ["postgres", "-c", "log_statement=all"]
+    }
+  ],
+  "start_seconds": 120
+}

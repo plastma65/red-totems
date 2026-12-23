@@ -22,10 +22,17 @@ PACKAGE = Path(__file__).parent
 APART: dict[str, Any] = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
                          else {"start_new_session": True})
 
-# For every container: no capabilities, no way to gain any, nothing to write to but memory.
+# For every container but those of a foreign app: no capabilities, no way to gain any, nothing to write to but memory.
 LOCKED_DOWN = ("--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only", "--tmpfs", "/tmp:size=64m",
                "--pids-limit", "256", "--memory", "512m", "--memory-swap", "512m", "--cpus", "2",
                "--sysctl", "net.ipv4.ip_forward=0")
+# For the containers of a foreign app, which nobody wrote for this lab. Images of databases and web servers start as root, give
+# their data folder to another user and then become that user; PostgreSQL's does not start without SETUID and SETGID. So these
+# five rights over the container's own files and users come back, and the disk can be written to. Whatever reaches beyond the
+# container stays off: no raw packets, devices, mounts or network settings, and no way to gain more rights.
+FOREIGN = ("--cap-drop", "ALL", *(part for right in ("CHOWN", "DAC_OVERRIDE", "FOWNER", "SETGID", "SETUID") for part in ("--cap-add", right)),
+           "--security-opt", "no-new-privileges", "--pids-limit", "512", "--memory", "2g", "--memory-swap", "2g", "--cpus", "2",
+           "--sysctl", "net.ipv4.ip_forward=0", "--sysctl", "net.ipv6.conf.all.forwarding=0")
 # No route out, and no address on the Docker host that a container could reach.
 CLOSED = ("--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
 
@@ -34,16 +41,17 @@ CLOSED = ("--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isola
 MOST_LEVELS = 16 if sys.platform == "win32" else None
 
 
-def docker(*arguments: str, stdin: bytes | None = None, timeout: float = 60) -> str:
+def docker(*arguments: str, stdin: bytes | None = None, timeout: float = 60, both: bool = False) -> str:
+    """Its output. With `both`, what it wrote as errors is part of that, such as the errors in a container's log."""
     try:
         done = subprocess.run(["docker", *arguments], input=stdin, stdin=subprocess.DEVNULL if stdin is None else None,
-                              capture_output=True, timeout=timeout, **APART)
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT if both else subprocess.PIPE, timeout=timeout, **APART)
     except FileNotFoundError as error:
         raise Refused("docker_missing", "the docker command was not found") from error
     except subprocess.TimeoutExpired as error:
         raise Refused("docker_failed", f"docker {arguments[0]} took longer than {timeout:.0f} s") from error
     if done.returncode:
-        raise Refused("docker_failed", f"docker {arguments[0]}: {done.stderr.decode(errors='replace').strip()[-2000:]}")
+        raise Refused("docker_failed", f"docker {arguments[0]}: {(done.stdout if both else done.stderr).decode(errors='replace').strip()[-2000:]}")
     return done.stdout.decode(errors="replace").strip()
 
 
@@ -85,18 +93,25 @@ def mount(source: Path, target: str) -> tuple[str, str]:
     return "--mount", f'type=bind,"source={source.resolve()}",target={target},readonly'
 
 
+def _volumes(label: str) -> list[str]:
+    return docker("volume", "ls", "--quiet", "--filter", f"label={label}").split()
+
+
 def remove(label: str) -> None:
-    """Remove every container and network with this label. The containers come first: they hold the networks."""
+    """Remove every container, network and volume with this label. The containers come first: they hold the others."""
     for attempt in range(5):
         containers = docker("ps", "--all", "--quiet", "--filter", f"label={label}").split()
         networks = docker("network", "ls", "--quiet", "--filter", f"label={label}").split()
-        if not containers and not networks:
+        volumes = _volumes(label)
+        if not containers and not networks and not volumes:
             return
         try:
             if containers:
                 docker("rm", "--force", "--volumes", *containers)
             if networks:
                 docker("network", "rm", *networks)
+            if volumes := _volumes(label):  # those without a name went with their containers
+                docker("volume", "rm", *volumes)
         except Refused:  # a container that ends at this moment removes itself, and then cannot be removed
             if attempt == 4:
                 raise

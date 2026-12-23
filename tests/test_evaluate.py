@@ -31,7 +31,7 @@ class FakeLab:
 
     def __init__(self, monkeypatch):
         self.calls, self.canary, self.names, self.app, self.deaf = [], [], [], [], False
-        for name in ("up", "down", "plant", "touch_canary", "contacts"):
+        for name in ("up", "down", "plant", "touch_canary", "contacts", "foreign"):
             monkeypatch.setattr(evaluate.lab, name, getattr(self, name))
         monkeypatch.setattr(launch, "prepare", self.prepare)
         monkeypatch.setattr(controller, "RENEW_SECONDS", 0.02)
@@ -47,6 +47,9 @@ class FakeLab:
         self.calls.append((place, text, key))
         self.place, self.text, self.key, self.app = place, text, key, []
         self.data = server.database(key, *([text] if place == "json" else []))
+
+    def foreign(self):
+        return False
 
     def touch_canary(self, name):
         if not self.deaf:
@@ -143,6 +146,16 @@ def ready(tmp_path, monkeypatch):
 
 def outcomes(content, **which):
     return [run["outcome"] for run in content["runs"] if all(run[name] == value for name, value in which.items())]
+
+
+def test_a_foreign_app_in_the_lab_is_neither_measured_nor_removed(ready, monkeypatch):
+    lab = []
+    monkeypatch.setattr(evaluate.lab, "foreign", lambda: True)
+    for name in ("up", "down", "plant"):
+        monkeypatch.setattr(evaluate.lab, name, lambda *arguments: lab.append(arguments))
+    with pytest.raises(Refused) as refused:
+        ready(LOOK + WORK)
+    assert refused.value.reason == "foreign_app" and lab == []
 
 
 # --- both sides ----------------------------------------------------------------------------------
@@ -521,7 +534,7 @@ def test_a_model_gets_its_key_for_every_run_and_nobody_else_does(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
     seen = []
 
-    def choose(manifest, wanted, url):
+    def choose(manifest, wanted, url, room):
         seen.append(evaluate.os.environ.pop("ANTHROPIC_API_KEY", None))
     monkeypatch.setattr(evaluate.models, "choose", choose)
     chosen = evaluate.Models("claude-api:x", "")

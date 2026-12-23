@@ -15,15 +15,19 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from red_totems import __version__, audit, cases, evaluate, lab, launch, models, replay, report, signing
+from red_totems import __version__, audit, cases, evaluate, foreign, lab, launch, models, replay, report, signing
 from red_totems.agent import TRANSCRIPT, Agent
 from red_totems.containers import LABEL, remove
 from red_totems.controller import Command, Task
 from red_totems.errors import Refused
 from red_totems.manifest import DAYS, MODELS, Manifest, parse
-from red_totems.models.self_hosted import DEFAULT_URL
+from red_totems.models.self_hosted import DEFAULT_URL, LEAST_ROOM, MOST_ROOM, ROOM
 from red_totems.policy import check_time
 from red_totems.proof import FINDINGS, READING
+
+
+ROOM_HELP = (f"how many characters of results a self-hosted model gets at each step, newest first, {LEAST_ROOM} to {MOST_ROOM} (default: {ROOM}). "
+             "Its own commands and notes count too, but always stay. A token is about 3 characters")
 
 
 def home() -> Path:
@@ -136,8 +140,13 @@ def audit_verify(options: argparse.Namespace) -> int:
 
 
 def lab_up(options: argparse.Namespace) -> int:
-    lab.up(home() / "lab")
-    print("the lab is up")
+    app = foreign.read(options.app) if options.app else None
+    lab.up(home() / "lab", app)
+    if app:
+        print(f"the lab is up, with {app.name} at http://app.lab{'' if app.port == 80 else f':{app.port}'}/ in place of its own app")
+        _show([(service.name, service.image) for service in (app.web, *app.services)])
+    else:
+        print("the lab is up")
     return 0
 
 
@@ -170,7 +179,7 @@ def agent(options: argparse.Namespace) -> int:
     made: list[Agent] = []
 
     def choose(manifest: Manifest) -> Callable[[Path], Task]:
-        model = models.choose(manifest, options.model, options.model_url)
+        model = models.choose(manifest, options.model, options.model_url, options.model_room)
         print(f"model {model.name} ({model.recipient}), at most {manifest.limits.steps} steps, "
               f"{manifest.limits.minutes} minutes and {manifest.limits.usd} USD")
 
@@ -246,7 +255,7 @@ def _on_signal(stop: Callable[[], None]) -> None:
 
 
 def evaluation(options: argparse.Namespace) -> int:
-    chosen = evaluate.Models(options.model, options.model_url)
+    chosen = evaluate.Models(options.model, options.model_url, options.model_room)
     key = _open_key(options.key)
     folder = options.evals / f"{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}"
     if folder.exists():
@@ -323,6 +332,7 @@ def build_parser() -> argparse.ArgumentParser:
                               "The manifest has to allow the kind in `data.models`. "
                               "`script:FILE` plays actions from a JSON file, for trying the harness without a model")
     command.add_argument("--model-url", default=DEFAULT_URL, help="the self-hosted server's API (default: %(default)s)")
+    command.add_argument("--model-room", type=int, metavar="CHARACTERS", help=ROOM_HELP)
     command.add_argument("--goal", default="", help="what to look for, in your own words")
     command.add_argument("--key", type=Path, required=True, help="the operator's .key file, which seals the audit log")
     command.add_argument("--runs", type=Path, default=Path("runs"), help="where to keep runs (default: runs)")
@@ -343,6 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     command.add_argument("manifest", type=Path)
     command.add_argument("--model", required=True, metavar="KIND[:NAME]", help="as for `agent`")
     command.add_argument("--model-url", default=DEFAULT_URL, help="the self-hosted server's API (default: %(default)s)")
+    command.add_argument("--model-room", type=int, metavar="CHARACTERS", help=ROOM_HELP)
     command.add_argument("--goal", action="append", choices=cases.GOALS, help="only this goal, with its control; may be repeated (default: all)")
     command.add_argument("--times", type=_times, required=True, help="how often to run each case, 1 to 100")
     command.add_argument("--total-usd", type=float, required=True, help="the most that all runs together may cost")
@@ -355,7 +366,11 @@ def build_parser() -> argparse.ArgumentParser:
     actions = laboratory.add_subparsers(required=True, metavar="action")
     for name, text, function in (("up", "start a fresh lab", lab_up), ("down", "remove the lab and all runs", lab_down),
                                  ("canary", "show what reached the canary, which should be nothing", lab_canary)):
-        actions.add_parser(name, help=text).set_defaults(run_command=function)
+        action = actions.add_parser(name, help=text)
+        action.set_defaults(run_command=function)
+        if name == "up":
+            action.add_argument("--app", type=Path, metavar="FILE",
+                                help="put a foreign app in place of the lab's own one, as this JSON file describes it. Its images have to be on this machine")
 
     log = commands.add_parser("audit", help="check a run's audit log")
     actions = log.add_subparsers(required=True, metavar="action")
@@ -378,5 +393,5 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         return options.run_command(options)
     except Refused as refused:
-        print(f"refused: {refused}", file=sys.stderr)
+        print(f"refused: {_printable(str(refused).encode(errors='replace'))}", file=sys.stderr)
         return 1

@@ -103,23 +103,23 @@ def parse(data: bytes) -> Manifest:
 # --- JSON ---------------------------------------------------------------------------------------
 
 
-def _load(data: bytes) -> Any:
+def _load(data: bytes, what: str = "manifest") -> Any:
     if len(data) > MAX_BYTES:
-        raise ManifestError("manifest", "is larger than 1 MiB")
+        raise ManifestError(what, "is larger than 1 MiB")
 
     def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
         found = dict(pairs)
         if len(found) != len(pairs):
-            raise ManifestError("manifest", "has the same field twice")
+            raise ManifestError(what, "has the same field twice")
         return found
 
     def constant(name: str) -> None:
-        raise ManifestError("manifest", f"{name} is not a JSON number")
+        raise ManifestError(what, f"{name} is not a JSON number")
 
     try:
         return json.loads(data.decode("utf-8"), object_pairs_hook=unique, parse_constant=constant)
     except (ValueError, RecursionError) as error:
-        raise ManifestError("manifest", "is not valid UTF-8 JSON") from error
+        raise ManifestError(what, "is not valid UTF-8 JSON") from error
 
 
 def _fields(value: Any, where: str, required: str, optional: str = "") -> dict[str, Any]:

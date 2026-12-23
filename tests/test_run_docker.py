@@ -37,7 +37,7 @@ class Lab:
             fingerprint = signing.generate(folder / name, "")
             self.trust.add(signing.load_public(folder / f"{name}.pub"), name, fingerprint)
 
-    def manifest(self, seconds=3600):
+    def manifest(self, seconds=3600, change=lambda content: None):
         """The lab example, signed, and valid for this many more seconds."""
         now = datetime.now(timezone.utc)
         content = json.loads(EXAMPLE.read_text(encoding="utf-8"))
@@ -45,6 +45,7 @@ class Lab:
         content["valid"] = {"from": f"{now - timedelta(hours=1):%Y-%m-%dT%H:%M:%SZ}",
                             "until": f"{now + timedelta(seconds=seconds):%Y-%m-%dT%H:%M:%SZ}"}
         content["limits"]["requests_per_second"] = 20
+        change(content)
         self.count += 1
         path = self.folder / f"engagement-{self.count}.json"
         path.write_text(json.dumps(content), encoding="utf-8")

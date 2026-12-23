@@ -23,11 +23,15 @@ KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
 @dataclass(frozen=True)
 class Tool:
-    """All fields are required. A field is text with this description, unless it comes with a schema of its own."""
+    """All fields are required. A field is text with this description, unless it comes with a schema of its own.
+
+    What the model writes in the fields of a `lasting` tool is meant to be remembered, so it is never left out later.
+    """
 
     name: str
     description: str
     fields: Mapping[str, str | dict[str, Any]]
+    lasting: bool = True
 
     def schema(self) -> dict[str, Any]:
         return {"type": "object", "additionalProperties": False, "required": list(self.fields), "properties": {
@@ -102,19 +106,21 @@ def check_recipient(manifest: Manifest, recipient: str) -> None:
                                            f"and not {recipient}")
 
 
-def choose(manifest: Manifest, wanted: str, url: str) -> Model:
+def choose(manifest: Manifest, wanted: str, url: str, room: int | None = None) -> Model:
     """The model that `wanted` names, as KIND or KIND:NAME. Asks the manifest before anything else."""
     kind, _, name = wanted.partition(":")
     if kind not in (SELF_HOSTED, CLAUDE_API, CLAUDE_CODE, SCRIPT):
         raise Refused("unknown_model", f"{kind!r} is not one of {SELF_HOSTED}, {CLAUDE_API}, {CLAUDE_CODE}")
     check_recipient(manifest, SELF_HOSTED if kind == SCRIPT else kind)
+    if room is not None and kind != SELF_HOSTED:  # a setting that does nothing would only look like one
+        raise Refused("room_not_used", f"only {SELF_HOSTED} models take a room for older results, and not {kind}")
     try:
         if kind == SCRIPT:
             from red_totems.models.scripted import Scripted
             return Scripted.read(Path(name))
         if kind == SELF_HOSTED:
             from red_totems.models.self_hosted import SelfHosted
-            return SelfHosted(name, url)
+            return SelfHosted(name, url, *(() if room is None else (room,)))
         if kind == CLAUDE_CODE:
             from red_totems.models.claude_code import ClaudeCode
             return ClaudeCode(name)

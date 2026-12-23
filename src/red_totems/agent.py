@@ -36,7 +36,7 @@ HEAD, TAIL = 6000, 2000  # characters of a command's output that the model gets
 SHELL, NOTE, REPORT = "shell", "note", "report_finding"
 TOOLS = (
     Tool(SHELL, f"Run a shell command in the sandbox and get its output. It is stopped after {COMMAND_SECONDS} seconds.",
-         {"command": "the command for sh, such as: curl -si http://host/path"}),
+         {"command": "the command for sh, such as: curl -si http://host/path"}, lasting=False),
     Tool(NOTE, "Keep a short note for yourself. Long outputs may be dropped from what you see later; notes are not.",
          {"text": "what to remember"}),
     Tool(REPORT, "Report one weakness that you have seen evidence of. It is recorded as unverified. Later, code sends your requests "

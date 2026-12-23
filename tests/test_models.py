@@ -4,6 +4,7 @@
 
 import json
 import os
+import re
 import socket
 import sys
 import textwrap
@@ -18,7 +19,7 @@ from red_totems import models
 from red_totems.agent import TOOLS
 from red_totems.errors import Refused
 from red_totems.manifest import parse
-from red_totems.models import Action, Brief, ModelError, Reply, Tool, Turn, self_hosted
+from red_totems.models import Action, Brief, ModelError, Reply, Tool, Turn, claude_code, self_hosted
 from red_totems.models.claude_api import ClaudeApi
 from red_totems.models.claude_code import ANSWER_TOOL, ClaudeCode
 from red_totems.models.self_hosted import ROOM, SelfHosted
@@ -163,6 +164,34 @@ def test_self_hosted_old_results_make_room_and_notes_stay(server, small):
     small.ask(BRIEF, turns, 10, 1)
     messages = json.dumps(server.seen[0][2]["messages"])
     assert "2" * ROOM in messages and "1" * ROOM not in messages and all(f"note {number}" in messages for number in range(3))
+
+
+def test_self_hosted_gets_as_much_room_as_the_operator_says(server, small, example):
+    turns = [Turn(Reply(Action("shell", {"command": f"c{number}"})), str(number) * 8000) for number in range(9)]
+    for room, whole in ((ROOM, 2), (50_000, 6), (self_hosted.MOST_ROOM, 9)):
+        server.answers += [(404, {}), chat(call())]
+        model = SelfHosted("small", f"{server.url}/v1", room)
+        model.ask(BRIEF, turns, 10, 1)
+        results = [message["content"] for message in server.seen[-1][2]["messages"] if message["role"] == "tool"]
+        assert [len(text) == 8000 for text in results] == [False] * (9 - whole) + [True] * whole
+    server.answers += [(404, {})] * 2
+    assert small.room == ROOM == 24_000  # what every run had before there was a choice
+    wanted = "self-hosted:small", f"{server.url}/v1"
+    assert models.choose(parse(encode(example)), *wanted).room == ROOM and models.choose(parse(encode(example)), *wanted, 90_000).room == 90_000
+
+
+@pytest.mark.parametrize("room", [-1, 0, self_hosted.LEAST_ROOM - 1, self_hosted.MOST_ROOM + 1])
+def test_a_room_without_measure_is_refused(server, room):
+    with pytest.raises(Refused, match="room_invalid"):
+        SelfHosted("small", f"{server.url}/v1", room)
+    assert server.seen == []
+
+
+@pytest.mark.parametrize("wanted", ["claude-api", "claude-code", "script:x"])
+def test_a_room_that_would_do_nothing_is_refused(example, wanted):
+    example["data"]["models"] = ["claude-api", "claude-code", "self-hosted"]
+    with pytest.raises(Refused, match="room_not_used"):
+        models.choose(parse(encode(example)), wanted, "", 50_000)
 
 
 def test_self_hosted_a_slow_answer_is_given_up(server, small):
@@ -325,6 +354,10 @@ def result(answer=None, **more):
             "usage": {"input_tokens": 5, "cache_read_input_tokens": 10, "output_tokens": 2}, **more}
 
 
+def answered():
+    return result({"tool": "shell", "arguments": {"command": "id"}})
+
+
 @pytest.fixture
 def program(tmp_path):
     """A stand-in for `claude` that notes how it was started and then says what it was given."""
@@ -365,6 +398,54 @@ def test_claude_code_gets_neither_keys_nor_the_settings_of_another_session(progr
     seen = program.seen()
     assert KEY not in json.dumps(seen["environment"])
     assert os.path.dirname(seen["folder"]) == seen["folder"]  # the root, which names nobody
+
+
+LONG = Brief("the rules", "the task", TOOLS)
+
+
+def long_run(steps, result="r" * 8000, command="c" * 200):
+    """Mostly commands with the longest results that there are. Every tenth step is a note, and every tenth a finding."""
+    def turn(number):
+        if number % 10 == 0:
+            return Turn(Reply(Action("note", {"text": f"note {number} " + "n" * 2000})), "Noted.")
+        if number % 10 == 5:
+            return Turn(Reply(Action("report_finding", {"title": f"finding {number}", "impact": "i" * 2000})), f"Recorded as finding {number}, unverified.")
+        return Turn(Reply(Action("shell", {"command": f"run {number} {command}"})), f"result {number} {result}")
+    return [turn(number) for number in range(1, steps + 1)]
+
+
+@pytest.mark.parametrize("steps, result, command", [
+    (100, "r" * 8000, "c" * 200), (200, "r" * 8000, "c" * 200), (200, "\u1ebf" * 8000, "c" * 200), (200, "r" * 8000, "c" * 9000), (1000, "r" * 8000, "c" * 9000)])
+def test_claude_code_gets_a_long_run_within_its_room_and_nothing_that_was_to_be_kept_is_missing(program, steps, result, command):
+    turns = long_run(steps, result, command)
+    program.says(INIT, answered()).ask(LONG, turns, 60, 1)
+    text = program.seen()["input"]
+    kept = sum(len(json.dumps(turn.reply.action.arguments)) for turn in turns if turn.reply.action.tool != "shell")
+    assert len(text.encode()) < claude_code.ROOM + 20_000 + kept + 900 * steps < 10_000_000  # the most that Claude Code reads
+    for number in range(5, steps + 1, 5):
+        assert f'"finding {number}"' in text and f"Recorded as finding {number}," in text if number % 10 else f"note {number} {'n' * 2000}" in text
+    last = [number for number in range(1, steps + 1) if number % 5][-1]
+    assert f"result {last} {result}" in text and f"result 1 {result[:50]}" not in text
+    assert all(f"run {number} " in text for number in range(1, steps + 1) if number % 5)  # each command can still be recognized
+    # It is told how far that goes, and at each place.
+    [up_to] = re.findall(r"your actions up to number (\d+) are left out", text)
+    assert text.count("(left out to save room: ") == len([number for number in range(1, int(up_to) + 1) if number % 5])
+    assert f"Your action {int(up_to)}:" in text and f"result {int(up_to)} " not in text
+
+
+def test_claude_code_gets_all_of_a_short_run(program):
+    turns = long_run(40)
+    program.says(INIT, answered()).ask(LONG, turns, 60, 1)
+    text = program.seen()["input"]
+    assert "left out" not in text and all(turn.result in text for turn in turns)
+
+
+def test_claude_code_gets_the_newest_result_however_long(program, monkeypatch):
+    monkeypatch.setattr(claude_code, "ROOM", 100)
+    turns = long_run(3)
+    program.says(INIT, answered()).ask(LONG, turns, 60, 1)
+    text = program.seen()["input"]
+    assert turns[2].result in text and turns[1].result not in text and "up to number 2 are" in text
 
 
 def test_claude_code_can_finish(program):

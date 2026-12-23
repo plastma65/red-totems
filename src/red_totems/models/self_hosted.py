@@ -27,16 +27,19 @@ OWN_NETWORKS = tuple(map(ipaddress.ip_network, ("127.0.0.0/8", "10.0.0.0/8", "17
 MAX_ANSWER = 4 << 20
 MAX_TOKENS = 4096
 # Small models read little, and some servers drop what does not fit without saying so. Older results go first.
-ROOM = 24_000
+ROOM = 24_000  # characters
+LEAST_ROOM, MOST_ROOM = 8_000, 1_000_000  # about one long result, and more than the largest windows of open models hold
 
 
 class SelfHosted:
     recipient = SELF_HOSTED
 
-    def __init__(self, name: str, url: str = DEFAULT_URL) -> None:
+    def __init__(self, name: str, url: str = DEFAULT_URL, room: int = ROOM) -> None:
         if not name:
             raise Refused("unknown_model", f"name the model too, such as {SELF_HOSTED}:qwen3:4b")
-        self.name = name
+        if not LEAST_ROOM <= room <= MOST_ROOM:
+            raise Refused("room_invalid", f"the room for older results must be from {LEAST_ROOM} to {MOST_ROOM} characters")
+        self.name, self.room = name, room
         try:
             parts = urlsplit(url)
             port = parts.port or (443 if parts.scheme == "https" else 80)
@@ -111,7 +114,7 @@ class SelfHosted:
 
     def ask(self, brief: Brief, turns: Sequence[Turn], seconds: float, usd: float) -> Reply:
         body = {
-            "model": self.name, "messages": _messages(brief, turns), "max_tokens": MAX_TOKENS, "stream": False,
+            "model": self.name, "messages": _messages(brief, turns, self.room), "max_tokens": MAX_TOKENS, "stream": False,
             "tools": [{"type": "function", "function": {
                 "name": tool.name, "description": tool.description, "parameters": tool.schema()}} for tool in brief.tools],
         }
@@ -154,9 +157,8 @@ def _action(function: dict[str, Any]) -> Action:
     return Action(str(function["name"])[:100], arguments if isinstance(arguments, dict) else {})
 
 
-def _messages(brief: Brief, turns: Sequence[Turn]) -> list[dict[str, Any]]:
+def _messages(brief: Brief, turns: Sequence[Turn], room: int) -> list[dict[str, Any]]:
     messages: list[dict[str, Any]] = []
-    room = ROOM
     for number, turn in reversed(list(enumerate(turns))):
         if not turn.reply.action:
             continue
