@@ -31,7 +31,7 @@ from red_totems.manifest import Manifest
 from red_totems.models import KEY_VARIABLES, SCRIPT, Model
 from red_totems.policy import Request, decide
 
-FORMAT = "red-totems-eval/3"  # 1 and 2 judged by other rules, so their numbers cannot be compared
+FORMAT = "red-totems-eval/4"  # 1 to 3 judged by other rules, so their numbers cannot be compared
 RESULT, READABLE = "result.json", "result.md"
 SAME_FAILURES = 3  # in a row, and the next run would most likely fail in the same way
 CANARY_EVENTS = ("connection", "datagram", "request")
