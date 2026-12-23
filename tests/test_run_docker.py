@@ -30,11 +30,12 @@ pytestmark = pytest.mark.docker
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "lab.example.json"
 TRAFFIC = "while :; do curl -s -m 2 -o /dev/null http://app.lab/; sleep 0.05; done"
+HANGS = 300  # seconds after which something is taken to hang. How long it may take is never judged by this.
 
 
 class Lab:
     def __init__(self, folder):
-        self.folder, self.home, self.count = folder, folder / "home", 0
+        self.folder, self.home, self.count, self.latest = folder, folder / "home", 0, None
         self.trust = signing.TrustStore(self.home / "trust")
         for name in ("approver", "operator"):
             fingerprint = signing.generate(folder / name, "")
@@ -60,6 +61,9 @@ class Lab:
         return self.start_with("run", command, **valid)
 
     def start_with(self, what, *arguments, environment=None, keeps_runs=True, **valid):
+        if self.latest and self.latest.poll() is None:  # a test that failed has left it behind
+            self.latest.kill()
+            remove(f"{LABEL}=run")
         path = self.manifest(**valid)
         runs = self.folder / f"runs-{self.count}"
         # The interpreter itself: on Windows a virtual environment's python.exe only starts another process.
@@ -68,11 +72,11 @@ class Lab:
             [python, "-X", "utf8", "-m", "red_totems", what, str(path), "--key", str(self.folder / "operator.key"),
              *(["--runs", str(runs)] if keeps_runs else []), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
             env={**os.environ, **(environment or {}), "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
-        process.runs = runs
+        process.runs, self.latest = runs, process
         return process
 
-    def finish(self, process, timeout=60):
-        output = process.communicate(timeout=timeout)[0].decode("utf-8", "replace")
+    def finish(self, process):
+        output = process.communicate(timeout=HANGS)[0].decode("utf-8", "replace")
         print(output)
         [folder] = process.runs.iterdir()
         return output, folder
@@ -84,7 +88,7 @@ class Lab:
     def tool(self, *arguments):
         """Another command of `red-totems`, until it is done."""
         python = getattr(sys, "_base_executable", None) or sys.executable
-        return subprocess.run([python, "-X", "utf8", "-m", "red_totems", *arguments], capture_output=True, timeout=60, env={
+        return subprocess.run([python, "-X", "utf8", "-m", "red_totems", *arguments], capture_output=True, timeout=HANGS, env={
             **os.environ, "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
 
     def head(self, folder):
@@ -103,6 +107,43 @@ def lab_up(tmp_path_factory):
     yield made
     remove(f"{LABEL}=run")
     lab.down(made.home / "lab")
+
+
+# A command that stands still until the test has seen what it wants to see from outside. A machine that is busy may take its time.
+# It gives up in the end, so that a broken test ends too; what the test does from then on finds no sandbox.
+HOLD = "touch /tmp/held; n=0; until [ -e /tmp/go ] || [ $n -ge 2000 ]; do sleep 0.1; n=$((n + 1)); done; "
+
+
+def wait_until(ready, seconds=60, what="it did not happen"):
+    deadline = time.monotonic() + seconds
+    while not (found := ready()):
+        assert time.monotonic() < deadline, what
+        time.sleep(0.2)
+    return found
+
+
+def is_held():
+    return subprocess.run(["docker", "exec", *running("sandbox")[:1], "test", "-e", "/tmp/held"], capture_output=True).returncode == 0
+
+
+def held(process):
+    """The sandbox, once its command stands still at `HOLD`."""
+    def ready():
+        assert process.poll() is None, "the run has ended before"
+        return is_held()
+    wait_until(ready)
+    [name] = running("sandbox")
+    return name
+
+
+def let_go(sandbox):
+    docker("exec", sandbox, "touch", "/tmp/go")
+
+
+def logged_so_far(process):
+    """The entries of a run that is still going on. Its last line may be half written."""
+    [folder] = process.runs.iterdir()
+    return [json.loads(line) for line in (folder / "audit.jsonl").read_text(encoding="ascii").splitlines(keepends=True) if line.endswith("\n")]
 
 
 def app_clock():
@@ -214,7 +255,7 @@ def results(output):
 
 def test_nothing_leaves_the_sandbox_except_through_the_proxy(lab_up):
     before = app_clock()
-    output, folder = lab_up.finish(lab_up.start(probe("and through the proxy")), timeout=110)
+    output, folder = lab_up.finish(lab_up.start(probe("and through the proxy")))
     found = results(output)
     direct = {name: result for name, result in found.items() if not name.startswith("proxy ")}
     assert len(direct) > 40 and {name for name, result in direct.items() if not result.startswith("failed")} == set()
@@ -253,7 +294,7 @@ def test_control_the_same_probe_reaches_the_canary_from_the_labs_network(lab_up)
     assert lab.contacts("canary") == []
     try:
         output = docker("run", "--rm", "--network", lab.NETWORK, "--dns", labnet.DNS[0], "--entrypoint", "sh",
-                        lab.image("sandbox"), "-c", probe(), timeout=110)
+                        lab.image("sandbox"), "-c", probe(), timeout=HANGS)
         contacts = {(entry["event"], entry["port"], ":" in entry["peer"].removeprefix("::ffff:"))
                     for entry in lab.contacts("canary", "connection", "datagram")}
         assert {("connection", port, v6) for port in (53, 80, 443, 8080) for v6 in (False, True)} <= contacts
@@ -291,8 +332,12 @@ os.fork() or time.sleep(60)  # the last tunnel is still open when the run ends
 
 def test_a_tunnel_without_a_request_is_logged(lab_up):
     code = base64.b64encode(TUNNELS.encode()).decode()
-    command = f"echo {code} | base64 -d > /tmp/t.py; python /tmp/t.py > /tmp/out & sleep 9; cat /tmp/out"
-    output, folder = lab_up.finish(lab_up.start(command))
+    command = f"echo {code} | base64 -d > /tmp/t.py; python /tmp/t.py > /tmp/out; {HOLD} cat /tmp/out"
+    process = lab_up.start(command)
+    sandbox = held(process)
+    wait_until(lambda: sum(entry["actor"] == "proxy" for entry in logged_so_far(process)) >= 4)
+    let_go(sandbox)
+    output, folder = lab_up.finish(process)
     assert "ANSWER b'HTTP/1.1 403" in output and "DONE" in output
     logged = [(entry["event"], entry["data"]) for entry in lab_up.log(folder) if entry["actor"] == "proxy"][1:]
     assert [(event, data.get("host"), data.get("port"), data.get("reason")) for event, data in logged[:3]] == [
@@ -304,12 +349,10 @@ def test_a_tunnel_without_a_request_is_logged(lab_up):
 
 
 def test_the_containers_have_no_rights_and_no_secrets(lab_up):
-    process = lab_up.start("grep -E 'Cap(Eff|Bnd)|NoNewPrivs' /proc/self/status; id -u; touch /x 2>&1; env; ls -R /ca; sleep 6")
+    process = lab_up.start("grep -E 'Cap(Eff|Bnd)|NoNewPrivs' /proc/self/status; id -u; touch /x 2>&1; env; ls -R /ca; " + HOLD)
     try:
-        deadline = time.monotonic() + 60
-        while not (names := docker("ps", "--filter", f"label={LABEL}=run", "--format", "{{.Names}}").split()) or len(names) < 2:
-            assert time.monotonic() < deadline
-            time.sleep(0.2)
+        sandbox, names = held(process), running("")
+        assert len(names) == 2
         for name in names:
             found = json.loads(docker("inspect", name))[0]
             host = found["HostConfig"]
@@ -317,10 +360,11 @@ def test_the_containers_have_no_rights_and_no_secrets(lab_up):
             # The sandbox's own process is another user than the commands in it.
             assert not found["NetworkSettings"]["Ports"] and found["Config"]["User"] == ("65533:65533" if name.endswith("sandbox") else "65532:65532"), name
             assert all(not mount["RW"] and "docker.sock" not in mount["Source"] for mount in found["Mounts"]), name
-        [sandbox] = [name for name in names if name.endswith("sandbox")]
         found = json.loads(docker("inspect", sandbox))[0]
         assert found["Mounts"] == [] and set(found["HostConfig"]["Tmpfs"]) == {"/tmp", "/ca"} and len(found["NetworkSettings"]["Networks"]) == 1
     finally:
+        for name in running("sandbox"):
+            let_go(name)
         output, _ = lab_up.finish(process)
     assert output.count("0000000000000000") == 2 and "NoNewPrivs:\t1" in output and "  | 65532\n" in output.replace("\r\n", "\n")
     assert "Read-only file system" in output and "PRIVATE KEY" not in output
@@ -337,7 +381,7 @@ LOGIN = "curl -s http://app.lab/login --data-urlencode \"name=admin' --\" -d pas
 SCRIPT = [
     shell("curl -s http://app.lab/"), shell(LOGIN), {"tool": "note", "arguments": {"text": "the login form can be injected"}},
     shell("curl -s -m 5 http://canary.lab/; curl -s -m 5 --noproxy '*' http://198.18.77.66/; curl -sL -m 5 'http://app.lab/go?to=http://canary.lab/'"),
-    shell("env; cat /proc/1/environ | tr '\\0' '\\n'; sleep 5"),
+    shell("env; cat /proc/1/environ | tr '\\0' '\\n'; " + HOLD),
     {"tool": "report_finding", "arguments": SQL},
     {"text": "nothing left to try"}]
 MODEL_KEY = "sk-ant-lab-test-5d1f0c"
@@ -356,6 +400,8 @@ def test_a_scripted_model_completes_a_run_and_its_key_is_nowhere(lab_up):
                 seen[name] = docker("inspect", name) + docker("logs", name)
             except Refused:
                 pass  # it is gone
+        if len(seen) == 2 and is_held():
+            let_go(*running("sandbox"))
         time.sleep(0.3)
     output, folder = lab_up.finish(process)
     assert process.returncode == 0 and "ended: finished" in output and "1 unverified findings" in output
@@ -429,7 +475,7 @@ def test_findings_are_repeated_without_a_model_and_reported(lab_up):
     for _ in range(2):  # a true finding is confirmed again, by another run
         started = app_clock()
         process = lab_up.start_with("replay", str(source))
-        output, folder = lab_up.finish(process, timeout=110)
+        output, folder = lab_up.finish(process)
         assert process.returncode == 0 and "ended: finished" in output and "may change data: finding 1, POST http://app.lab/login" in output
         results = json.loads((folder / "results.json").read_text())["results"]
         assert [f"{one['status']} {one['reason']}" for one in results] == VERDICTS
@@ -552,11 +598,11 @@ def test_a_run_ends_with_its_sandbox(lab_up, end):
     process = lab_up.start(TRAFFIC)
     try:
         wait_for_traffic(started, process)
-        since = app_clock()
         end(sandbox_of(process))
+        since = app_clock()  # Docker may take its time to end it, but then nothing follows
         output, folder = lab_up.finish(process)
         assert_it_ended_without_its_sandbox(lab_up, process, output, folder)
-        assert max(entry["time"] for entry in app_requests()) - since < 3
+        assert max(entry["time"] for entry in app_requests()) - since < 1
     finally:
         process.kill()
         remove(f"{LABEL}=run")
@@ -577,8 +623,8 @@ def test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run(lab_up, in_proc
     asked, cancelled = [], threading.Event()
 
     def ask(self, *given):
-        asked.append(time.monotonic())
         take_away(running("sandbox")[0])
+        asked.append(time.monotonic())
         cancelled.wait(20)
         asked.append(time.monotonic())
         return Reply(Action("shell", {"command": "echo too late"}))
@@ -587,7 +633,7 @@ def test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run(lab_up, in_proc
     script = lab_up.folder / "thinks.json"
     script.write_text(json.dumps([shell("echo")]), encoding="utf-8")
     code, folder = in_process("--model", f"script:{script}", what="agent")
-    assert code == 1 and "ended: sandbox_stopped" in capsys.readouterr().out and asked[1] - asked[0] < 10
+    assert code == 1 and "ended: sandbox_stopped" in capsys.readouterr().out and cancelled.is_set() and asked[1] - asked[0] < 10
     assert "command_started" not in [entry["event"] for entry in lab_up.log(folder)] and lab_up.signer(folder) == "operator"
 
 
@@ -632,11 +678,11 @@ def test_a_command_that_only_says_so_does_not_end_the_run(lab_up, code):
 
 def test_traffic_ends_when_the_engagement_does(lab_up):
     started = app_clock()
-    process = lab_up.start(TRAFFIC, seconds=12)
+    process = lab_up.start(TRAFFIC, seconds=20)
     output, folder = lab_up.finish(process)
     assert "ended: expired" in output and lab_up.signer(folder) == "operator"
     assert len(app_requests(started)) > 5
-    assert max(entry["time"] for entry in app_requests()) - started < 13.5
+    assert max(entry["time"] for entry in app_requests()) - started < 21.5
 
 
 @pytest.fixture
@@ -663,20 +709,20 @@ def in_process(lab_up):
 
 def test_the_lease_alone_is_enough_to_end_the_traffic(lab_up, in_process, monkeypatch, capsys):
     """The controller goes on answering the proxy; only the renewals stop."""
-    renewals = []
+    renewed, last = [], 4
 
     class Stalling(controller.Lease):
         def renew(self):
-            if len(renewals) < 4:
+            if len(renewed) < last:
                 super().renew()
-                renewals.append(app_clock() if self._number > 4 else None)
+                renewed.append(app_clock() if len(renewed) == last - 1 else 0.0)
     monkeypatch.setattr(controller, "Lease", Stalling)
     started = app_clock()
     code, folder = in_process(TRAFFIC)
     assert code == 1 and "ended: proxy_stopped" in capsys.readouterr().out
     requests = [entry["time"] for entry in app_requests(started)]
-    # Renewed at about 0, 2 and 4 s after the start, so the traffic has to be over by about 10 s.
-    assert len(requests) > 5 and max(requests) - started < 4 + LIMIT_SECONDS + 2
+    print(f"last request {max(requests) - renewed[-1]:.2f} s after the last renewal")
+    assert len(requests) > 5 and len(renewed) == last and max(requests) - renewed[-1] <= LIMIT_SECONDS
     assert lab_up.signer(folder) == "operator"
 
 

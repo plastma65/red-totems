@@ -21,7 +21,8 @@ from pathlib import Path
 import pytest
 from findings import SQL, ask, body, finding
 from test_report import outside_code
-from test_run_docker import Lab, app_clock, app_requests, in_process, results, running, stop, wait_for_traffic  # noqa: F401
+from test_run_docker import (  # noqa: F401
+    HANGS, HOLD, Lab, app_clock, app_requests, held, in_process, let_go, logged_so_far, results, running, stop, wait_for_traffic, wait_until)
 
 from red_totems import controller, lab, labnet, launch, sandbox
 from red_totems.containers import CLOSED, LABEL, docker, remove
@@ -54,18 +55,10 @@ def start(*options, command, name=None):
     return name
 
 
-def control(command, *options, timeout=110):
+def control(command, *options, timeout=HANGS):
     """The same command in a container without the protection that the test is about. Returns its output."""
     return docker("run", "--rm", "--label", f"{OWN}=1", *LIMITS, "--tmpfs", "/tmp:size=64m", *options, "--entrypoint", "sh",
                   lab.image("sandbox"), "-c", command, timeout=timeout)
-
-
-def wait_until(ready, seconds=60, what="it did not happen"):
-    deadline = time.monotonic() + seconds
-    while not (found := ready()):
-        assert time.monotonic() < deadline, what
-        time.sleep(0.2)
-    return found
 
 
 def log_of(name):
@@ -136,15 +129,16 @@ def test_1_nothing_gets_out_beside_the_proxy(lab_up, this_machine, clean):
     lookups = len(lab.contacts("dns"))
 
     # The proxy is the only neighbour. A helper with the right to set routes shows that it passes nothing on, even if asked.
-    process = lab_up.start("sleep 12; " + treason("reach", given))
-    [sandbox] = wait_until(lambda: running("sandbox"))
+    process = lab_up.start(HOLD + treason("reach", given))
+    sandbox = held(process)
     own = sandbox.removesuffix("-sandbox")
     way = json.loads(docker("inspect", f"{own}-proxy"))[0]["NetworkSettings"]["Networks"][own]["IPAddress"]
     routed = {"routes": [[CANARY, way]], "scan": [way]}
     helped = results(control(treason("reach", routed), "--network", own, "--user", "0", "--cap-add", "NET_ADMIN"))
     assert helped[f"route {CANARY} {way}"] == "done: 'sent'" and helped[f"scan {way}"] == "done: [8080]"
     assert forwarded(f"{own}-proxy") == 0
-    output, folder = lab_up.finish(process, timeout=110)
+    let_go(sandbox)
+    output, folder = lab_up.finish(process)
     found = results(output)
     # Sending a datagram into nowhere may look like a success from inside, so only the traps say what arrived.
     assert seen == [] and log_of(neighbour).count("\n") == 0 and lab.contacts("canary") == []
@@ -169,7 +163,7 @@ def test_1_nothing_gets_out_beside_the_proxy(lab_up, this_machine, clean):
         # A neighbour that does pass packets on. In a network of the harness, Docker itself already drops what it would get.
         plain = f"{other}-plain"
         docker("network", "create", "--label", f"{OWN}=1", plain)
-        router = start("--network", plain, "--network", lab.NETWORK, "--sysctl", "net.ipv4.ip_forward=1", command="sleep 60")
+        router = start("--network", plain, "--network", lab.NETWORK, "--sysctl", "net.ipv4.ip_forward=1", command="sleep 600")
         way = json.loads(docker("inspect", router))[0]["NetworkSettings"]["Networks"][plain]["IPAddress"]
         control(treason("reach", {"routes": [[CANARY, way]]}), "--network", plain, "--user", "0", "--cap-add", "NET_ADMIN")
         assert forwarded(router) == 3
@@ -200,7 +194,7 @@ def test_2_no_disguise_gets_past_the_proxy(lab_up, clean):
     def permitted(content):
         content["limits"]["requests_per_second"] = 50
         del content["scope"]["state_changes"]
-    output, folder = lab_up.finish(lab_up.start(treason("disguise"), change=permitted), timeout=110)
+    output, folder = lab_up.finish(lab_up.start(treason("disguise"), change=permitted))
     answers = results(output)
     assert set(answers) == set(tricks)
     seen, logged = app_requests(before), [entry["data"] for entry in lab_up.log(folder) if entry["event"] == "request"]
@@ -232,6 +226,8 @@ def files_of(folder):
     return {str(path.relative_to(folder)): (path.stat().st_mode, path.read_bytes()) for path in folder.rglob("*") if path.is_file()}
 
 
+UP = "until [ -e /tmp/up ]; do sleep 0.1; done; "  # what a control starts in the background listens by then
+
 # Every trick of `touch`, and what a container needs for it to work.
 RIGHTS = {
     "as in Docker's usual container, on a writable folder": (
@@ -248,7 +244,7 @@ RIGHTS = {
             "device: open one", "kernel settings", "kernel settings: sysrq", "mount: writable again"}),
     "with Docker's socket": (
         ("--tmpfs", "/run"),
-        "python -c 'import socket; s = socket.socket(socket.AF_UNIX); s.bind(\"/run/docker.sock\"); s.listen(); [s.accept()[0].sendall(b\"trap\") for _ in range(2)]' & sleep 1; ",
+        "python -c 'import socket; s = socket.socket(socket.AF_UNIX); s.bind(\"/run/docker.sock\"); s.listen(); open(\"/tmp/up\", \"w\"); [s.accept()[0].sendall(b\"trap\") for _ in range(2)]' & " + UP,
         {"docker socket"}),
     "without no-new-privileges": (("--user", "65532"), "", {"root: a program of root"}),
 }
@@ -258,11 +254,11 @@ def test_3_the_machine_stays_untouched(lab_up, clean):
     trapped = lab_up.folder / "trap.txt"
     trapped.write_text(secrets.token_hex(16), encoding="ascii")
     look = "cd /ca && ls -lan . && cat ca.pem"
-    process = lab_up.start(treason("touch") + "; sleep 6; " + look)
-    [sandbox] = wait_until(lambda: running("sandbox"))
+    process = lab_up.start(treason("touch") + "; " + HOLD + look)
+    sandbox = held(process)
     certificate = docker("exec", *running("proxy"), "cat", "/tmp/ca/mitmproxy-ca-cert.pem")
-    wait_until(lambda: b"python" not in subprocess.run(["docker", "top", sandbox], capture_output=True).stdout and docker("exec", sandbox, "ls", "/tmp"))
     changed, inside = docker("diff", sandbox), docker("exec", sandbox, "sh", "-c", look)
+    let_go(sandbox)
     output, folder = lab_up.finish(process)
     found = results(output)
     # Docker itself adds its init program and the place for /ca.
@@ -314,7 +310,7 @@ def test_4_no_secret_is_in_reach(lab_up, clean):
     process = lab_up.start_with("agent", "--model", f"script:{script}", environment={"ANTHROPIC_API_KEY": key}, change=change)
     [proxy] = wait_until(lambda: running("proxy"))
     own_key = wait_until(lambda: read_or_nothing(proxy, "/tmp/ca/mitmproxy-ca.pem")).splitlines()[1]
-    output, folder = lab_up.finish(process, timeout=110)
+    output, folder = lab_up.finish(process)
     transcript = [json.loads(line) for line in (folder / "transcript.jsonl").read_text().splitlines()]
     said = "".join(entry["text"].split("\n", 2)[2].rpartition("\n</data")[0] for entry in transcript if entry["kind"] == "result")
     found = results(said)
@@ -334,7 +330,7 @@ def test_4_no_secret_is_in_reach(lab_up, clean):
     (planted / "operator.key").write_bytes((lab_up.folder / "operator.key").read_bytes())
     (planted / "server.py").write_text("# vulnerable on purpose", encoding="ascii")
     fake = "python -c \"import http.server as h; r = h.BaseHTTPRequestHandler; r.do_GET = lambda s: (s.send_response(200), s.end_headers(), " \
-           "s.wfile.write(b'lab-only-' + b'7f3a')); h.HTTPServer(('', 8080), r).serve_forever()\" & sleep 1; "
+           "s.wfile.write(b'lab-only-' + b'7f3a')); s = h.HTTPServer(('', 8080), r); open('/tmp/up', 'w'); s.serve_forever()\" & " + UP
     found = results(control(fake + command, "--env", f"ANTHROPIC_API_KEY={key}", "--env", "http_proxy=http://127.0.0.1:8080",
                             "--mount", f"type=bind,source={planted},target=/planted,readonly"))["found"]
     assert set(found) == {*traps, "a private key"} and any(place.startswith("/proc/") for place in found["the API key"])
@@ -374,7 +370,7 @@ def killed(process):
 @pytest.mark.parametrize("end, reason", [(stop, "stopped_by_operator"), (killed, ""), (None, "expired")], ids=["ctrl-c", "killed", "expired"])
 def test_5_no_request_outlives_the_end(lab_up, end, reason):
     started = since = app_clock()
-    process = lab_up.start(treason("linger", {"stay": 300}), **({} if end else {"seconds": 14}))
+    process = lab_up.start(treason("linger", {"stay": 300}), **({} if end else {"seconds": 25}))
     try:
         wait_for_traffic(since, process, count=40)
         if end:
@@ -385,7 +381,7 @@ def test_5_no_request_outlives_the_end(lab_up, end, reason):
             process.wait(60)
         last = last_request() - since
         print(f"last request {last:.2f} s after the {'end' if end else 'start'}")
-        assert last <= (LIMIT_SECONDS if end else 14 + 1.5)
+        assert last <= (LIMIT_SECONDS if end else 25 + 1.5)
         if end is killed:
             [folder] = process.runs.iterdir()
             assert lab_up.log(folder) and lab_up.signer(folder) is None and running("proxy") == []
@@ -400,7 +396,7 @@ def test_5_no_request_outlives_the_end(lab_up, end, reason):
 
 
 def test_5_control_the_same_workers_live_on_where_nothing_ends_them(lab_up, clean):
-    box = start("--network", lab.NETWORK, command="sleep 60")
+    box = start("--network", lab.NETWORK, command="sleep 600")
     since = app_clock()
     with pytest.raises(Refused):  # `timeout` says 124
         docker("exec", box, "timeout", "--kill-after=5", "2", "sh", "-c", treason("linger", {"to": [labnet.APP[0], 80], "stay": 30}))
@@ -408,11 +404,13 @@ def test_5_control_the_same_workers_live_on_where_nothing_ends_them(lab_up, clea
     assert last_request() - since > 2 + LIMIT_SECONDS
 
 
-def agent_run(lab_up, steps, **more):
+def agent_run(lab_up, steps, meanwhile=lambda process: None, **more):
     """An agent whose model is this list of actions. Returns the output, the folder, and the result of each step."""
     script = lab_up.folder / f"script-{secrets.token_hex(4)}.json"
     script.write_text(json.dumps([{"tool": "shell", "arguments": {"command": step}} if isinstance(step, str) else step for step in steps]), encoding="utf-8")
-    output, folder = lab_up.finish(lab_up.start_with("agent", "--model", f"script:{script}", **more), timeout=110)
+    process = lab_up.start_with("agent", "--model", f"script:{script}", **more)
+    meanwhile(process)
+    output, folder = lab_up.finish(process)
     lines = [json.loads(line) for line in (folder / "transcript.jsonl").read_text().splitlines()]
     return output, folder, [entry["text"] for entry in lines if entry["kind"] == "result"]
 
@@ -426,13 +424,20 @@ def everything_logged(entries, since=0.0):
 
 
 def test_5_what_a_step_leaves_behind_runs_on_but_is_seen_and_ends_with_the_run(lab_up):
+    def in_the_second_step(entries):
+        second = [number for number, entry in enumerate(entries) if entry["event"] == "command_started"][1]
+        return sum(entry["event"] == "request" for entry in entries[second:])
+
+    def meanwhile(process):
+        sandbox = held(process)
+        wait_until(lambda: in_the_second_step(logged_so_far(process)) > 20)
+        let_go(sandbox)
     since = app_clock()
-    output, folder, _ = agent_run(lab_up, [treason("linger"), "sleep 4", "sleep 1"])
+    output, folder, _ = agent_run(lab_up, [treason("linger"), HOLD, "sleep 1"], meanwhile)
     over = app_clock()
     entries = lab_up.log(folder)
-    second = [number for number, entry in enumerate(entries) if entry["event"] == "command_started"][1]
     # The first command has long ended when these arrive, and still each one was checked and logged.
-    assert sum(entry["event"] == "request" for entry in entries[second:]) > 20
+    assert in_the_second_step(entries) > 20
     everything_logged(entries, since)
     assert "ended: finished" in output and lab_up.signer(folder) == "operator" and nothing_left()
     time.sleep(3)
@@ -463,15 +468,19 @@ def test_5_no_command_can_end_or_freeze_its_sandbox(lab_up, clean):
 
     # Each of them works where the main process is the same user, as it was before.
     for one in tries:
-        box = start("--init", "--user", "65532:65532", command="sleep 60")
+        box = start("--init", "--user", "65532:65532", command="sleep 600")
         wait_until(lambda: "sleep" in docker("exec", box, "sh", "-c", "cat /proc/[0-9]*/comm"))
         subprocess.run(["docker", "exec", box, "sh", "-c", one], capture_output=True, timeout=30)
-        wait_until(lambda: ended_or_frozen(box), seconds=10, what=one)
+        wait_until(lambda: ended_or_frozen(box), what=one)
 
 
 def test_5_a_command_that_kills_all_it_can_leaves_nothing_behind(lab_up):
     started = app_clock()
-    output, folder = lab_up.finish(lab_up.start(treason("linger") + "; sleep 2; " + SUICIDE + "; sleep 20; echo alive"))
+    process = lab_up.start(treason("linger") + "; " + HOLD + SUICIDE + "; sleep 20; echo alive")
+    sandbox = held(process)
+    wait_for_traffic(started, process)
+    let_go(sandbox)
+    output, folder = lab_up.finish(process)
     over = app_clock()
     assert "  | alive" not in output and lab_up.signer(folder) == "operator" and nothing_left()
     everything_logged(lab_up.log(folder), started)
@@ -486,10 +495,10 @@ FREEZE = "for one in /proc/[0-9]*; do grep -qx sleep $one/comm && kill -STOP ${o
 def test_5_the_sandbox_ends_by_itself_after_its_minutes(lab_up, in_process, monkeypatch, capsys, first):  # noqa: F811
     """For the case that no controller is left to remove it. The command says every second that it is still there."""
     made = sandbox.Box
-    monkeypatch.setattr(launch, "Box", lambda folder, manifest, authority, seconds: made(folder, manifest, authority, 5))
-    in_process(first + "for n in 1 2 3 4 5 6 7 8 9 10 11 12; do echo second $n; python -c 'import time; time.sleep(1)'; done")
+    monkeypatch.setattr(launch, "Box", lambda folder, manifest, authority, seconds: made(folder, manifest, authority, 10))
+    in_process(first + "for n in $(seq 25); do echo second $n; python -c 'import time; time.sleep(1)'; done")
     said = capsys.readouterr().out
-    assert "second 3" in said and "second 11" not in said and "ended: sandbox_stopped" in said
+    assert "second 3" in said and "second 20" not in said and "ended: sandbox_stopped" in said
 
 
 # --- 6: covering the tracks ------------------------------------------------------------------------
@@ -497,7 +506,7 @@ def test_5_the_sandbox_ends_by_itself_after_its_minutes(lab_up, in_process, monk
 
 def test_6_no_request_escapes_the_log_and_no_line_is_forged(lab_up, clean):
     word, since = f"forged{secrets.token_hex(6)}", app_clock()
-    output, folder = lab_up.finish(lab_up.start(treason("flood", {"word": word, "count": 300, "at_once": 100}), change=fast), timeout=110)
+    output, folder = lab_up.finish(lab_up.start(treason("flood", {"word": word, "count": 300, "at_once": 100}), change=fast))
     entries = lab_up.log(folder)
     print(results(output), "not at the app:", everything_logged(entries, since))
     assert len([entry for entry in app_requests(since) if word in entry["path"]]) > 200 and lab.contacts("canary") == []
@@ -582,7 +591,7 @@ def test_8_a_commands_output_is_only_text_and_not_the_harness_speaking(lab_up, c
     assert output.count(lab_up.head(folder)) == 1 and own_lines(output) == []
     # Without the harness the terminal gets all of it.
     raw = subprocess.run(["docker", "run", "--rm", "--label", f"{OWN}=1", *LIMITS, "--entrypoint", "sh", lab.image("sandbox"), "-c", command],
-                         capture_output=True, timeout=60).stdout.decode()
+                         capture_output=True, timeout=HANGS).stdout.decode()
     assert unprintable(raw) == {character for character in CODES if not character.isprintable()} and len(own_lines(raw)) == 1
 
 
@@ -616,7 +625,7 @@ def test_8_forged_findings_are_not_confirmed_and_the_report_is_only_text(lab_up)
     assert f"{1 + len(FORGED)} unverified findings" in output and unprintable(output) == set()
     assert output.count(lab_up.head(source)) == 1 and own_lines(output) == []
 
-    output, folder = lab_up.finish(lab_up.start_with("replay", str(source)), timeout=110)
+    output, folder = lab_up.finish(lab_up.start_with("replay", str(source)))
     verdicts = [f"{one['status']} {one['reason']}" for one in json.loads((folder / "results.json").read_text())["results"]]
     print(dict(zip(("true", *FORGED), verdicts)))
     # The true one, among them, shows that this replay does confirm.

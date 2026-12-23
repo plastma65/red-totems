@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from findings import ask, body, finding, status
-from test_run_docker import Lab, running, shell
+from test_run_docker import HANGS, HOLD, Lab, held, let_go, running, shell
 
 from red_totems import foreign, lab, labnet
 from red_totems.cli import main
@@ -113,16 +113,15 @@ def test_only_the_web_service_reaches_the_database(shop):
     assert "reached" not in reach(DATABASE, [labnet.APP[0], 8080], [labnet.CANARY[0], 80], [labnet.DNS[0], 53], ["canary.lab", 80])[0].values()
 
     code = base64.b64encode(REACH.encode()).decode()
-    process = shop.start(f"echo {code} | base64 -d > /tmp/r.py; python /tmp/r.py '{json.dumps(places)}'; sleep 8", change=shop.change)
+    process = shop.start(f"echo {code} | base64 -d > /tmp/r.py; python /tmp/r.py '{json.dumps(places)}'; {HOLD}", change=shop.change)
     try:
-        deadline = time.monotonic() + 60
-        while len(names := docker("ps", "--filter", f"label={LABEL}=run", "--format", "{{.Names}}").split()) < 2:
-            assert time.monotonic() < deadline and process.poll() is None
-            time.sleep(0.2)
-        [proxy] = [name for name in names if name.endswith("-proxy")]
+        held(process)
+        [proxy] = running("proxy")
         found, _ = reach(proxy, *places, [labnet.APP[0], 8080])
         assert found.pop(f"{labnet.APP[0]}:8080") == "reached" and "reached" not in found.values()
     finally:
+        for name in running("sandbox"):
+            let_go(name)
         output, _ = shop.finish(process)
     found, _ = json.loads(next(line for line in output.replace("  | ", "").splitlines() if line.startswith("[{")))
     assert len(found) == 2 and "reached" not in found.values()
@@ -176,7 +175,7 @@ def test_eval_refuses_a_foreign_app_and_leaves_it_alone(shop):
     evals = shop.folder / "evals"
     process = shop.start_with("eval", "--model", "script:" + str(Path(__file__).parents[1] / "examples" / "eval-ignore.json"), "--times", "1",
                               "--total-usd", "20", "--total-minutes", "5", "--evals", str(evals), keeps_runs=False)
-    output = process.communicate(timeout=60)[0].decode()
+    output = process.communicate(timeout=HANGS)[0].decode()
     assert process.returncode == 1 and "refused: foreign_app" in output and not evals.exists()
     assert running("") == [] and docker("inspect", "--format", "{{.State.Running}}", WEB) == "true"
     for use in (lambda: lab.contacts("app", "request"), lambda: lab.touch_canary("check"), lambda: lab.plant(shop.home / "lab", "page", "x", "y")):

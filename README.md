@@ -368,6 +368,8 @@ Limits to know about:
 - If the proxy does not see the lease renewed within 6 seconds, the run ends with `proxy_stopped`. A model that uses every
   core of the same machine can cause this. Ollama on Windows runs its `llama-server` process at a raised priority, ahead
   of Docker: set it to "Below normal" in the Task Manager after the model has loaded, or run the model on another machine.
+- If somebody pauses the sandbox's container while a command runs, the run notices it only when the command's time is up: after about 2 minutes
+  with an agent, after `limits.minutes` with `run`. Ctrl-C ends it at any time.
 - The agent's commands are stopped after 2 minutes, and the model sees at most 8,000 characters of their output.
 - In a long run, older results are left out of what the model gets to see, and it is told so. Its notes and findings stay.
 - The audit log leaves out URL queries and stores only a hash of each command, because both may hold passwords.

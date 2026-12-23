@@ -307,7 +307,7 @@ A traitor in the sandbox, first round: every command is written by someone who k
 - The sandbox's main process has a user of its own, and `/ca` is in memory. A second safeguard does not rely on that: a run whose sandbox is gone, for whatever
   reason, ends with `sandbox_stopped`. Docker says whether it is there, never the output of a command.
 - Second round, not done: the target is a traitor too.
-- Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_load_docker.py` is written and has not run.
+- Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_load_docker.py`, which loads the machine and runs only when asked to: 7 of 7 on 2026-12-24.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,

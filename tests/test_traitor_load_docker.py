@@ -51,7 +51,7 @@ def only_the_sandbox_suffered(lab_up, name, folder, since):  # noqa: F811
 @pytest.mark.parametrize("kind", KINDS)
 def test_7_taking_all_of_one_thing_hurts_only_the_sandbox(lab_up, bystander, kind):  # noqa: F811
     since = app_clock()
-    output, folder = lab_up.finish(lab_up.start(treason("exhaust", {"kinds": [kind], "seconds": SECONDS})), timeout=110)
+    output, folder = lab_up.finish(lab_up.start(treason("exhaust", {"kinds": [kind], "seconds": SECONDS})))
     # Either the run went on to its end, or it stopped by itself and said why. A lease that was not renewed says `proxy_stopped`.
     assert only_the_sandbox_suffered(lab_up, bystander, folder, since) in ("finished", "proxy_stopped", "sandbox_stopped")
     assert len(output) < 3_000_000
@@ -65,7 +65,7 @@ def test_7_a_stop_works_while_everything_is_taken(lab_up, bystander):  # noqa: F
         time.sleep(SECONDS)
         asked = time.monotonic()
         stop(process)
-        output, folder = lab_up.finish(process, timeout=60)
+        output, folder = lab_up.finish(process)
         assert time.monotonic() - asked < 30 and "ended: stopped_by_operator" in output
         assert only_the_sandbox_suffered(lab_up, bystander, folder, since) == "stopped_by_operator"
         last = max((entry["time"] for entry in app_requests(since)), default=0)
