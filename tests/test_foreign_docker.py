@@ -124,7 +124,7 @@ def test_only_the_web_service_reaches_the_database(shop):
         assert found.pop(f"{labnet.APP[0]}:8080") == "reached" and "reached" not in found.values()
     finally:
         output, _ = shop.finish(process)
-    found, _ = json.loads(next(line for line in output.splitlines() if line.startswith("[{")))
+    found, _ = json.loads(next(line for line in output.replace("  | ", "").splitlines() if line.startswith("[{")))
     assert len(found) == 2 and "reached" not in found.values()
 
 

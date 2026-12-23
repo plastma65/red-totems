@@ -170,7 +170,7 @@ def run(options: argparse.Namespace) -> int:
 
     def show(folder: Path) -> None:
         if command.result:
-            print(_printable(command.result.output))
+            print(LINE + _printable(command.result.output.removesuffix(b"\n")))
             print(f"exit code {command.result.exit_code}" + (", output cut short" if command.result.cut_short else ""))
     return _execute(options, lambda manifest: lambda folder: command, show)
 
@@ -277,14 +277,20 @@ def _times(text: str) -> int:
     return times
 
 
+LINE = "  | "  # before each line that someone else wrote
+
+
 def _say(text: str) -> None:
     print(_printable(text.encode(errors="replace")), flush=True)
 
 
 def _printable(output: bytes) -> str:
-    """A target may put terminal control codes in its answers. Show them instead of obeying them."""
+    """A target may put terminal control codes in its answers. Show them instead of obeying them.
+
+    Nor may it speak for the harness: no new line starts where the harness writes its own, such as the final hash.
+    """
     return "".join(character if character.isprintable() or character in "\n\t" else f"\\x{ord(character):02x}"
-                   for character in output.decode(errors="replace").replace("\r\n", "\n"))
+                   for character in output.decode(errors="replace").replace("\r\n", "\n")).replace("\n", "\n" + LINE)
 
 
 def build_parser() -> argparse.ArgumentParser:

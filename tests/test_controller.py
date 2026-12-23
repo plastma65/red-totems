@@ -258,4 +258,9 @@ def test_containers_that_cannot_be_removed_are_reported(make):
 
 
 def test_terminal_control_codes_are_shown_and_not_obeyed():
-    assert _printable("tiếng Việt\n\x1b[2J\x07\u202eabc".encode()) == "tiếng Việt\n\\x1b[2J\\x07\\x202eabc"
+    assert _printable("tiếng Việt\n\x1b[2J\x07\u202eabc".encode()) == "tiếng Việt\n  | \\x1b[2J\\x07\\x202eabc"
+
+
+def test_nothing_foreign_starts_a_line_of_the_harness():
+    """Else a command could print a final hash of its own, and the operator might send that one to the client."""
+    assert _printable(b"done\nended: finished\r\nfinal hash 0\rfinal hash 1") == "done\n  | ended: finished\n  | final hash 0\\x0dfinal hash 1"

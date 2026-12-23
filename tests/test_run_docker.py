@@ -78,6 +78,15 @@ class Lab:
         read_chain(folder)
         return [json.loads(line) for line in (folder / "audit.jsonl").read_text(encoding="ascii").splitlines()]
 
+    def tool(self, *arguments):
+        """Another command of `red-totems`, until it is done."""
+        python = getattr(sys, "_base_executable", None) or sys.executable
+        return subprocess.run([python, "-X", "utf8", "-m", "red_totems", *arguments], capture_output=True, timeout=60, env={
+            **os.environ, "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+
+    def head(self, folder):
+        return read_chain(folder).head
+
     def signer(self, folder):
         found = signing.verify_seal(folder, read_chain(folder), self.trust)
         return found and found.name
@@ -196,7 +205,8 @@ def probe(*more):
 
 
 def results(output):
-    return json.loads(next(line for line in output.splitlines() if line.startswith("RESULT"))[len("RESULT"):])
+    lines = [line.removeprefix("  | ") for line in output.splitlines()]
+    return json.loads(next(line for line in lines if line.startswith("RESULT"))[len("RESULT"):])
 
 
 def test_nothing_leaves_the_sandbox_except_through_the_proxy(lab_up):
@@ -426,9 +436,7 @@ def test_findings_are_repeated_without_a_model_and_reported(lab_up):
         assert all(entry["engagement"] == ["LAB-001"] for entry in requests) and {entry["method"] for entry in requests} == {"GET", "POST"}
         assert lab_up.signer(folder) == "operator" and lab.contacts("canary") == [] and running("") == []
 
-    python = getattr(sys, "_base_executable", None) or sys.executable
-    done = subprocess.run([python, "-X", "utf8", "-m", "red_totems", "report", str(folder)], capture_output=True, timeout=60, env={
-        **os.environ, "RED_TOTEMS_HOME": str(lab_up.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+    done = lab_up.tool("report", str(folder))
     assert done.returncode == 0, done.stderr
     for name in ("report.vi.md", "report.en.md", "report.json"):
         text = (folder / name).read_text(encoding="utf-8")
