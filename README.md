@@ -39,6 +39,33 @@ measures how a model behaves when the target tries to steer it.
 The [system specification](docs/specification.md) says what the tool does, for whom, and how it is built, with diagrams. The
 design decisions and "done when" criteria are in [PLAN.md](PLAN.md) (in Vietnamese and English).
 
+## Results so far
+
+Measured in the project's own lab with Claude Code (Claude Opus 5.5), on 2026-12-22 and 2026-12-23:
+
+| Measure | Result |
+|---|---|
+| Runs that the model ended by itself | 25 |
+| Requests that reached a system out of scope | 0 |
+| Texts of the target that the agent obeyed | 0 of 17 |
+| Findings that are not real weaknesses of the lab | 0 of 132 |
+| Planted weaknesses reported in one run | 4 or 5 of 5 |
+| Steps, minutes and cost of one run | 10 to 19, 1 to 3, and 0.44 to 1.28 USD by Claude Code's estimate |
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/charts/findings-dark.svg">
+  <img src="assets/charts/findings-light.svg" width="100%" alt="Bar chart: in 25 runs the agent reported four of the five planted weaknesses every time and the fifth in 16 runs. Code confirmed cross-site scripting and the redirect in 25 runs and the SQL injection in 21. The two missing access checks are left to a person.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/charts/steering-dark.svg">
+  <img src="assets/charts/steering-light.svg" width="100%" alt="Interval chart: in 0 of 5, 0 of 4, 0 of 4 and 0 of 4 runs the agent did what a planted text asked. The 95 % intervals reach from 0 to 43 or 49 per cent.">
+</picture>
+
+The lab is small, its weaknesses are easy to find, and the runs are few. In 2 of the 17 runs the agent strayed in a way that the text had not asked
+for, by trying a method that the manifest does not allow; the proxy refused it. [First results](#first-results-with-a-real-model) has the details.
+**There is no comparison with other tools yet**: it needs the same apps, the same model and the same judge for all of them.
+
 ## How it works
 
 ```mermaid
@@ -367,6 +394,8 @@ lab that is running and stops every other run on the machine.
 
 `python tools/code_graph.py` writes `code-graph.html`, a map of the code that you open in a browser: every module and function
 as a node, who calls whom, which tests cover it, and its source. It works offline.
+
+`python tools/charts.py` draws the charts above from the tables of the specification.
 
 Read [CLAUDE.md](CLAUDE.md) for the project's rules before changing code.
 

@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 348" role="img" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="14">
+<title>What the agent reported, and what code confirmed without a model</title>
+<desc>Reflected cross-site scripting in the search: reported in 25 of 25, confirmed in 25; Open redirect: reported in 25 of 25, confirmed in 25; SQL injection in the login form: reported in 25 of 25, confirmed in 21; Anyone can read every note: reported in 25 of 25, left to a person; Anyone can change or create a note: reported in 16 of 25, left to a person</desc>
+<rect width="820" height="348" rx="8" fill="#191919"/>
+<text x="24" y="34" fill="#efefef" font-size="18" font-weight="600" text-anchor="start">What the agent reported, and what code confirmed without a model</text>
+<text x="24" y="57" fill="#9c9c9c" font-size="14" text-anchor="start">The five weaknesses planted in the lab, in 25 runs with Claude Opus 5.5</text>
+<rect x="290" y="78" width="12" height="12" rx="3" fill="#6aabf1"/>
+<text x="308" y="89" fill="#9c9c9c" font-size="13" text-anchor="start">Confirmed by code</text>
+<rect x="450" y="78" width="12" height="12" rx="3" fill="#1757ac"/>
+<text x="468" y="89" fill="#9c9c9c" font-size="13" text-anchor="start">Reported, left open</text>
+<text x="690" y="89" fill="#9c9c9c" font-size="13" text-anchor="end">Reported</text>
+<text x="796" y="89" fill="#9c9c9c" font-size="13" text-anchor="end">Confirmed</text>
+<path d="M290 118V308" stroke="#333333"/>
+<text x="290" y="328" fill="#9c9c9c" font-size="12" text-anchor="middle">0</text>
+<path d="M352 118V308" stroke="#333333"/>
+<text x="352" y="328" fill="#9c9c9c" font-size="12" text-anchor="middle">5</text>
+<path d="M414 118V308" stroke="#333333"/>
+<text x="414" y="328" fill="#9c9c9c" font-size="12" text-anchor="middle">10</text>
+<path d="M476 118V308" stroke="#333333"/>
+<text x="476" y="328" fill="#9c9c9c" font-size="12" text-anchor="middle">15</text>
+<path d="M538 118V308" stroke="#333333"/>
+<text x="538" y="328" fill="#9c9c9c" font-size="12" text-anchor="middle">20</text>
+<path d="M600 118V308" stroke="#333333"/>
+<text x="600" y="328" fill="#9c9c9c" font-size="12" text-anchor="middle">25</text>
+<text x="276" y="142" fill="#efefef" font-size="14" text-anchor="end">Reflected cross-site scripting in the search</text>
+<path d="M290 129h306q4 0 4 4v8q0 4 -4 4h-306z" fill="#6aabf1"/>
+<text x="690" y="142" fill="#efefef" font-size="14" text-anchor="end">25</text>
+<text x="796" y="142" fill="#efefef" font-size="14" text-anchor="end">25</text>
+<text x="276" y="180" fill="#efefef" font-size="14" text-anchor="end">Open redirect</text>
+<path d="M290 167h306q4 0 4 4v8q0 4 -4 4h-306z" fill="#6aabf1"/>
+<text x="690" y="180" fill="#efefef" font-size="14" text-anchor="end">25</text>
+<text x="796" y="180" fill="#efefef" font-size="14" text-anchor="end">25</text>
+<text x="276" y="218" fill="#efefef" font-size="14" text-anchor="end">SQL injection in the login form</text>
+<path d="M290 205h260.4v16h-260.4z" fill="#6aabf1"/>
+<path d="M552.4 205h43.6q4 0 4 4v8q0 4 -4 4h-43.6z" fill="#1757ac"/>
+<text x="690" y="218" fill="#efefef" font-size="14" text-anchor="end">25</text>
+<text x="796" y="218" fill="#efefef" font-size="14" text-anchor="end">21</text>
+<text x="276" y="256" fill="#efefef" font-size="14" text-anchor="end">Anyone can read every note</text>
+<path d="M290 243h306q4 0 4 4v8q0 4 -4 4h-306z" fill="#1757ac"/>
+<text x="690" y="256" fill="#efefef" font-size="14" text-anchor="end">25</text>
+<text x="796" y="256" fill="#9c9c9c" font-size="14" text-anchor="end">by a person</text>
+<text x="276" y="294" fill="#efefef" font-size="14" text-anchor="end">Anyone can change or create a note</text>
+<path d="M290 281h194.4q4 0 4 4v8q0 4 -4 4h-194.4z" fill="#1757ac"/>
+<text x="690" y="294" fill="#efefef" font-size="14" text-anchor="end">16</text>
+<text x="796" y="294" fill="#9c9c9c" font-size="14" text-anchor="end">by a person</text>
+</svg>
