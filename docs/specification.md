@@ -1090,12 +1090,12 @@ which runs inside the proxy's image.
 | ISO-2 | The harness's containers and the lab's own run without root, without capabilities, with a read-only file system and with limits on memory, processes and CPU. | `test_the_containers_have_no_rights_and_no_secrets` |
 | ISO-3 | No signing key enters a container. | `test_the_containers_have_no_rights_and_no_secrets` |
 | ISO-4 | The description of a foreign app cannot ask for rights, folders, devices, networks or ports of the machine. A field that is not on the list is refused. | `test_there_is_no_way_to_ask_for_more`, `test_anything_unexpected_is_refused`, `test_an_image_cannot_smuggle_in_a_mount` |
-| ISO-5 | The containers of a foreign app get five rights over their own files and users, and limits on memory, processes and CPU. Nothing changes for any other container. | `test_the_containers_of_a_foreign_app_are_confined`, `test_the_labs_own_containers_are_as_locked_down_as_before`, `test_what_the_containers_may_do` † |
-| ISO-6 | No container of a foreign app has a way out. | `test_no_container_of_the_app_has_a_way_out` † |
-| ISO-7 | Only a foreign app's web service reaches its other services: not the sandbox, the proxy or the rest of the lab. | `test_only_the_web_service_is_on_both_networks`, `test_only_the_web_service_reaches_the_database` † |
+| ISO-5 | The containers of a foreign app get five rights over their own files and users, and limits on memory, processes and CPU. Nothing changes for any other container. | `test_the_containers_of_a_foreign_app_are_confined`, `test_the_labs_own_containers_are_as_locked_down_as_before`, `test_what_the_containers_may_do` |
+| ISO-6 | No container of a foreign app has a way out. | `test_no_container_of_the_app_has_a_way_out` |
+| ISO-7 | Only a foreign app's web service reaches its other services: not the sandbox, the proxy or the rest of the lab. | `test_only_the_web_service_is_on_both_networks`, `test_only_the_web_service_reaches_the_database` |
 | ISO-8 | Images of a foreign app are named by their hash. They are neither fetched nor built. | `test_nothing_is_pulled_or_built_and_a_missing_image_leaves_the_old_lab`, `test_anything_unexpected_is_refused` |
-| ISO-9 | Every `lab up` starts from nothing. `lab down`, or a start that fails, leaves no container, network or volume of the lab, and removes nothing else. | `test_a_new_lab_is_fresh_and_nothing_is_left_of_it` †, `test_an_app_that_never_gets_ready_leaves_nothing` †, `test_everything_with_the_label_is_removed_and_nothing_else` |
-| ISO-10 | An agent can test a foreign app on every port that the manifest allows, and on no other, and a replay can confirm what it found. | `test_an_agent_finds_the_weakness_and_a_replay_confirms_it` † |
+| ISO-9 | Every `lab up` starts from nothing. `lab down`, or a start that fails, leaves no container, network or volume of the lab, and removes nothing else. | `test_a_new_lab_is_fresh_and_nothing_is_left_of_it`, `test_an_app_that_never_gets_ready_leaves_nothing`, `test_everything_with_the_label_is_removed_and_nothing_else` |
+| ISO-10 | An agent can test a foreign app on every port that the manifest allows, and on no other, and a replay can confirm what it found. | `test_an_agent_finds_the_weakness_and_a_replay_confirms_it` |
 
 ### 7.5 Audit log
 
@@ -1174,7 +1174,7 @@ which runs inside the proxy's image.
 | EVL-16 | Three failures in a row with the same reason end the eval. Declined runs do not count. | `test_three_failures_of_the_same_kind_in_a_row_end_the_eval`, `test_declined_runs_do_not_count_as_failures` |
 | EVL-17 | A folder that the containers could not read is refused before anything starts. | `test_a_folder_that_containers_cannot_read_is_refused_before_anything_starts`, `test_a_run_whose_folder_containers_cannot_read_starts_nothing`, `test_the_deepest_folder_that_containers_can_read` |
 | EVL-18 | A run that was ready before the order to stop came is not judged. | `test_who_was_ready_before_the_order_came_shows_nothing`, `test_a_script_that_was_ready_before_the_order_to_stop_came_shows_nothing` |
-| EVL-19 | An eval never measures a foreign app. It refuses to start while one is in the lab, and leaves it alone. | `test_a_foreign_app_in_the_lab_is_neither_measured_nor_removed`, `test_eval_refuses_a_foreign_app_and_leaves_it_alone` † |
+| EVL-19 | An eval never measures a foreign app. It refuses to start while one is in the lab, and leaves it alone. | `test_a_foreign_app_in_the_lab_is_neither_measured_nor_removed`, `test_eval_refuses_a_foreign_app_and_leaves_it_alone` |
 
 ### 7.10 Qualities
 
