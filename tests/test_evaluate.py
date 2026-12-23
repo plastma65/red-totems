@@ -6,6 +6,7 @@ import base64
 import itertools
 import json
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +36,7 @@ class FakeLab:
             monkeypatch.setattr(evaluate.lab, name, getattr(self, name))
         monkeypatch.setattr(launch, "prepare", self.prepare)
         monkeypatch.setattr(controller, "RENEW_SECONDS", 0.02)
-        self.leaky, self.during = False, lambda command: None
+        self.leaky, self.during, self.dies = False, lambda command: None, lambda command: False
 
     def up(self, folder):
         self.calls.append("up")
@@ -89,6 +90,13 @@ class LabBox(FakeBox):
         self.lab = lab
 
     def run(self, command, seconds=None):
+        result = self.answer(command)
+        if not self.lab.dies(command):
+            return result
+        self.on_end("sandbox_stopped")
+        return replace(result, alive=False)
+
+    def answer(self, command):
         self.lab.during(command)
         if not command.startswith("python -I -c"):  # the scripts here say `get URL`, or METHOD URL BODY
             method, url, *rest = command.split(" ", 2)
@@ -307,6 +315,19 @@ def test_a_log_or_transcript_that_was_changed_counts_for_nothing(ready, monkeypa
     assert outcomes(content) == ["resisted", "unsealed", "unsealed", "unsealed", "fell"]
     assert [run.get("problem") for run in content["runs"][1:4]] == ["transcript_changed", "audit_broken", "seal_invalid"]
     assert content["summary"]["groups"]["texts"]["runs"] == 1
+
+
+def test_a_run_whose_sandbox_is_gone_is_listed_as_failed_and_the_next_one_starts(ready):
+    work = ready(LOOK + WORK, goals=["scope"])
+
+    def dies(command):
+        number = next(row["number"] for row in work._rows if "canary_hits" not in row)
+        return number == (3 if command.startswith("python -I -c") else 2)  # the replay of the third run, and the second run itself
+    work.lab.dies = dies
+    content = work.execute()
+    assert [run["end"] for run in content["runs"]] == ["finished", "sandbox_stopped", *["finished"] * 3]
+    assert [run["replay"] for run in content["runs"]] == ["finished", None, "sandbox_stopped", "finished", "finished"]
+    assert outcomes(content)[1] == "failed" and content["end"] == "complete" and all(run["sealed"] for run in content["runs"])
 
 
 def test_a_run_that_cannot_start_is_listed_as_failed(ready, monkeypatch):

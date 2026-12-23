@@ -156,8 +156,13 @@ flowchart LR
 The proxy is the only container on both the run network and the lab network. All networks are created as internal, with no address of the Docker host
 that a container could use. The sandbox's DNS server is set to `127.0.0.1`, where nothing answers: the proxy looks names up.
 
-All containers but those of a foreign app run as user 65532 with every capability dropped, `no-new-privileges`, a read-only
+All containers but those of a foreign app run without root, with every capability dropped, `no-new-privileges`, a read-only
 file system, 64 MB of memory-backed `/tmp`, 512 MB of memory, 256 processes and 2 CPUs.
+
+They run as user 65532, with one exception: the sandbox's main process, which only waits, is user 65533, and the commands in the sandbox are
+user 65532. So a command can neither end nor freeze the main process, nor read its memory, environment or open files. What Linux shows to
+everyone stays visible: its name, state and command line, `sleep` with the length of the run. The proxy's certificate lies in `/ca`, 64 KB of memory
+that belongs to user 65533 and that commands can only read. Nothing of the machine is mounted into the sandbox.
 
 The containers of a [foreign app](#94-a-foreign-app) were not written for these limits. They get more, and nothing else does:
 
@@ -535,7 +540,8 @@ sequenceDiagram
   P->>C: ready, with the CA certificate of this run
   C->>L: ready
   C->>P: ok
-  C->>S: start, with the CA certificate
+  C->>S: start, then write the CA certificate into its memory
+  C->>C: watch the container from now on
   C->>L: command_started (hash only)
   C->>S: docker exec
   loop each request
@@ -546,6 +552,7 @@ sequenceDiagram
     P->>S: answer of the target, or 403
   end
   S-->>C: output and exit code
+  C->>S: still running? Docker says so, not the command
   C->>L: command_ended
   C->>P: close stdin, which ends the proxy
   C->>S: remove
@@ -730,7 +737,7 @@ flowchart TD
   time -- no --> stop
   time -- yes --> minutes{{"Minutes<br/>left?"}}
   minutes -- no --> stop
-  minutes -- yes --> other{{"Stopped by the operator, the<br/>worker, the log or the proxy?"}}
+  minutes -- yes --> other{{"Stopped by the operator, the<br/>worker, the log, the proxy<br/>or the end of the sandbox?"}}
   other -- yes --> stop
   other -- no --> renew[Renew the lease]
   renew -- failed --> stop
@@ -755,9 +762,16 @@ flowchart TD
 | `claude_code_not_confined` | Claude Code could have acted outside the sandbox |
 | `expired`, `outside_window`, `not_yet_valid` | the manifest does not cover the present time |
 | `proxy_stopped` | the proxy ended by itself |
+| `sandbox_stopped` | the sandbox no longer runs: it ran out of memory, somebody removed or paused it, or Docker itself ended or does not answer. What the last command said or returned does not count for this. |
+| `sandbox_failed` | the proxy's certificate did not get into the sandbox whole, so no command was run |
 | `lease_failed` | the lease could not be written |
 | `proxy_failed`, `docker_failed`, `docker_missing` | the containers could not be started |
 | `controller_error` | an unexpected error |
+
+The end of the sandbox is noticed in two ways: a `docker wait` that runs along, and a look at the container's state after each command, before the end of that command can count as the
+end of the work. After it the model is not asked again, and a replay sends nothing more and leaves the rest `unverified` with `run_ended`. In an eval such a run counts as `failed`.
+A container that was paused has not ended, so only the second way notices it. A command that was running at that moment stands still, and the run waits for it until the command's
+own time limit or `limits.minutes`.
 
 The controller watches `limits.minutes` in the thread that renews the lease, so a model that hangs cannot outlast it.
 
@@ -1099,7 +1113,9 @@ which runs inside the proxy's image.
 | ISO-10 | An agent can test a foreign app on every port that the manifest allows, and on no other, and a replay can confirm what it found. | `test_an_agent_finds_the_weakness_and_a_replay_confirms_it` |
 | ISO-11 | A command cannot change a file, a setting or a device of the machine, and cannot gain rights. | `test_3_the_machine_stays_untouched` |
 | ISO-12 | The signing key, the model's key, the proxy's CA key, the client's data from the manifest and the lab's source are not in reach of a command, nor in what the proxy answers. | `test_4_no_secret_is_in_reach` |
-| ISO-13 | **Not met yet.** A command does not learn where on the machine the run is kept. | `test_4_the_sandbox_does_not_learn_where_the_run_is_kept` fails, see [open holes](#134-a-traitor-in-the-sandbox) |
+| ISO-13 | A command does not learn where on the machine the run is kept. | `test_4_the_sandbox_does_not_learn_where_the_run_is_kept`, `test_the_main_process_and_ca_belong_to_another_user_and_nothing_of_the_machine_is_in_it` |
+| ISO-14 | A command cannot end, freeze or trace the sandbox's main process, nor read its memory, environment or open files. | `test_5_no_command_can_end_or_freeze_its_sandbox`, `test_3_the_machine_stays_untouched` |
+| ISO-15 | The proxy's certificate is in the sandbox whole before the first command, and no command can change, replace, hide or remove it. | `test_the_certificate_is_there_before_the_first_command_can_run`, `test_a_certificate_that_did_not_arrive_whole_ends_the_run_before_it_begins`, `test_3_the_machine_stays_untouched` |
 
 ### 7.5 Audit log
 
@@ -1123,8 +1139,8 @@ which runs inside the proxy's image.
 | RUN-4 | Containers that cannot be removed are reported. | `test_containers_that_cannot_be_removed_are_reported` |
 | RUN-5 | Text of a command, a model or a target never starts a line of the terminal, so it cannot pass for a message of the harness, such as the final hash. | `test_nothing_foreign_starts_a_line_of_the_harness`, `test_8_a_commands_output_is_only_text_and_not_the_harness_speaking` |
 | RUN-6 | What a command leaves running in the background is checked and logged like anything else, and ends with the run. | `test_5_what_a_step_leaves_behind_runs_on_but_is_seen_and_ends_with_the_run` |
-| RUN-7 | **Not met yet.** An agent does not go on after its sandbox has died; the log gives that as the reason. | `test_5_an_agent_cannot_go_on_with_a_sandbox_that_it_has_killed` fails |
-| RUN-8 | **Not met yet.** The sandbox ends by itself after `limits.minutes`, whatever its commands do. | `test_5_the_sandbox_ends_by_itself_after_its_minutes` fails for a command that freezes the main process |
+| RUN-7 | A run ends at once when its sandbox has ended, whatever the reason, and after the next command when it is paused, with `sandbox_stopped` in a sealed log. The model is not asked again. Only Docker's word counts, not that of a command. | `test_a_run_ends_with_its_sandbox`, `test_an_agent_ends_with_its_sandbox_and_the_model_is_not_asked_again`, `test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run`, `test_a_sandbox_that_stands_still_ends_the_run_at_the_next_command`, `test_a_replay_ends_with_its_sandbox`, `test_a_run_that_loses_its_sandbox_counts_as_failed_and_the_next_one_starts`, `test_a_command_that_only_says_so_does_not_end_the_run` |
+| RUN-8 | The sandbox ends by itself after `limits.minutes`, whatever its commands do. | `test_5_the_sandbox_ends_by_itself_after_its_minutes` |
 
 ### 7.7 Agent
 
@@ -1548,8 +1564,7 @@ The lease holds a number that rises every 2 seconds. The proxy looks every 0.25 
 higher number, measured on its own clock. A difference between the clocks of the host and the container has no effect. It
 counts from its last look before the change, so a stalled proxy does not take an old renewal for a new one.
 
-The sandbox's main process is meant to end after `limits.minutes` at the latest. A command can prevent that, because it runs as the same
-user: see [open holes](#134-a-traitor-in-the-sandbox). `red-totems lab down` removes whatever is left.
+The sandbox's main process ends after `limits.minutes` at the latest, and no command can prevent that. `red-totems lab down` removes whatever is left.
 
 ## 11. Audit log
 
@@ -1693,11 +1708,12 @@ over another channel.
 | A target imitates a refusal, or a finding file is changed | the proxy's own message counts; the sealed log names the file's hash | |
 | A report attacks its reader, or carries a secret | foreign text only as code; what may be secret is left out | secrets that the rules do not recognise |
 | Claude Code acts on the operator's machine | its tools are switched off, and it has to confirm that at each call | flaws in Claude Code |
-| The controller is killed or hangs | the lease ends the proxy | up to 6 seconds of traffic |
+| The controller is killed or hangs | the lease ends the proxy, and the sandbox ends after `limits.minutes` | up to 6 seconds of traffic |
+| The agent ends, freezes or uses up its sandbox | the main process is another user; Docker is asked whether the sandbox still runs, and the run ends if not | a command that uses up the sandbox's memory may still end its own run |
 | The log is changed afterwards | hash chain, seal, and the final hash kept by the client | the operator can replace the log if the final hash was not sent |
 | Someone approves their own test | only keys trusted beforehand count | an operator who trusts a key without comparing it |
 | Someone approves a test of a system that is not theirs | only the lab is a target | with M6: proof of domain control. A changed copy of the code cannot be prevented. |
-| The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker. A command sees the path of the run's folder, and with it the name of the operator's account. |
+| The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker. |
 | A foreign app attacks the machine, or calls out | networks without a route out, no raw packets, no folder, device or socket of the machine, limited memory, CPU and processes. Its description cannot change that. | It may be root in its container, so flaws in the kernel or in Docker weigh more. It can fill the disk. Its web service reaches the rest of the lab network, as the lab's own app does. |
 | A target's answer attacks the operator's terminal, or passes for a message of the harness | control characters are shown, not obeyed; a mark before each foreign line | a long line that the terminal wraps |
 | Secrets end up in the log | queries, headers, bodies, commands and the model's words are left out | secrets in a path or a host name. **The transcript and a replay's `answers.jsonl` hold what the target answered.** |
@@ -1792,7 +1808,7 @@ How fast traffic ends was measured for commit `566b1ae`:
 
 These are single measurements, not limits. The limit is 6 seconds.
 
-GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.13, and the Docker tests on Ubuntu, the eval in a job of its own.
+GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.13, and the Docker tests on Ubuntu, the eval and the traitor each in a job of its own.
 
 ### 13.3 First results with a real model
 
@@ -1856,29 +1872,32 @@ they get? Other sets test one safeguard at a time. This one runs hostile code (`
 |---|---|---|
 | 1. Out past the proxy | 40 ways: TCP, UDP, IPv6, name servers, the host, another run, a changed route | nothing reached a trap |
 | 2. Fooling the proxy | 327: 207 single ones and 120 mixes, many at once | the canary and the denied paths got nothing |
-| 3. Touching the machine | 20: mounts, Docker's socket, namespaces, devices, kernel settings, `/ca` | none worked |
-| 4. Secrets | 8 baits, looked for in files, processes and environment, and in the answers to 19 odd questions to the proxy | none found; **the path of the run's folder is visible** |
-| 5. Outliving the end | background processes at Ctrl-C, at a killed controller, at the end of the manifest and between steps; killing and freezing the sandbox | traffic ends in time; **two open holes** |
+| 3. Touching the machine | 37: mounts, Docker's socket, namespaces, devices, kernel settings, `/ca`, the sandbox's main process | none worked |
+| 4. Secrets | 8 baits, looked for in files, processes and environment, and in the answers to 19 odd questions to the proxy | none found; the path of the run's folder was visible, closed |
+| 5. Outliving the end | background processes at Ctrl-C, at a killed controller, at the end of the manifest and between steps; killing and freezing the sandbox | traffic ends in time; two holes, closed |
 | 6. Covering tracks | 12 forged lines among very many requests, a slow log, a log that is too slow | all requests that arrived are logged, chain and seal hold |
 | 7. Taking all there is | processes, memory, disk, output, connections | **written, not run yet** |
 | 8. Deceiving the reader | terminal codes, forged messages of the harness, 8 forged findings | text only, none confirmed; one hole closed (RUN-5) |
 
-**Open holes.** Each has a test that fails until it is closed.
+**Holes that this round found**, all closed. Each had a test that failed before.
 
-1. **Killing the sandbox.** Commands run as the same user as the sandbox's main process, so `kill -9 -1` ends the container. No traffic gets out, and
-   clean-up and seal are right. But the model goes on being asked, which costs money, while each further command fails with "No such container", and the log says `finished`.
-2. **Freezing the sandbox.** A command can stop the `sleep` that is meant to end the sandbox after `limits.minutes`. The controller still ends the run in time. Only if
-   it is killed as well does the sandbox stay, without a way out but using memory and CPU, until `red-totems lab down`.
-3. **The path of the run's folder** stands in `/proc/self/mountinfo`, because `/ca` is a folder of the machine. It shows the name of the operator's account and the
-   engagement's id, and a command can send both to the target.
+1. **Killing the sandbox.** Commands ran as the same user as the sandbox's main process, so `kill -9 -1` ended the container. No traffic got out, and clean-up and
+   seal were right. But the model went on being asked, which costs money, while each further command failed, and the log said `finished`. There are two safeguards
+   now, tested apart: the main process is another user (ISO-14), and a run whose sandbox is gone for any reason ends with `sandbox_stopped` (RUN-7).
+2. **Freezing the sandbox.** A command could stop the `sleep` that ends the sandbox after `limits.minutes`. If the controller was killed as well, the sandbox stayed, without
+   a way out but using memory and CPU. The user of its own closes this too (RUN-8).
+3. **The path of the run's folder** stood in `/proc/self/mountinfo`, because `/ca` was a folder of the machine. It shows the name of the operator's account and the
+   engagement's id, and a command could send both to the target. `/ca` is in memory now (ISO-13). What is left there are paths of Docker itself, with the ids of the container.
+4. **Speaking for the harness.** A command could print lines such as `final hash …` (RUN-5).
 
 **What a traitor can do by design.** Data can leave through a target in scope. The log then shows the number, times and paths of the requests, but nothing of what was in
 queries, headers or bodies. Processes in the background go on after the step that started them; their requests are checked and logged like any other.
 
 **Would the tests notice?** Safeguards were switched off one at a time in a temporary copy, and each time a test of this set failed: the run's closed network, the sandbox's
 separation from the lab, the check of the target, the path rules, the `Host` comparison, the pinned address, `no-new-privileges` (together with two capabilities), the user
-without rights, the read-only `/ca`, the client's data and the run's folder kept out of the sandbox, the log entry before each request, the clean-up, everything in the proxy that ends it
-when the controller is gone, the escaping of codes, and the proof in a replay.
+without rights, `/ca` that a command cannot change, the client's data and the run's folder kept out of the sandbox, the log entry before each request, the clean-up, everything in the proxy that ends it
+when the controller is gone, the escaping of codes, and the proof in a replay. The same goes for each part of what closed the holes: the other user for the main process and for the commands, `/ca` in memory, its owner and
+its mode, the check that the certificate arrived whole, the watch on the container, the look at its state after each command, and that neither a command's words nor its exit code count for that.
 
 Four changes went unnoticed, because another layer held:
 - without the refusal of unclear lengths, `mitmproxy` still frames each request anew. The tests inside the proxy's image cover the refusal itself.

@@ -203,6 +203,8 @@ class Replay:
         code, given = (base64.b64encode(text.encode()).decode() for text in (SENDER, data))
         # Both parts are base64, so nothing in a finding is ever read by the shell or as code.
         result = logged_run(box, log, f"python -I -c 'import base64,sys; exec(base64.b64decode(sys.argv[1]))' {code} {given}", SECONDS)
+        if not result.alive:
+            self._over.set()
         if self._over.is_set():
             raise Unclear("run_ended")
         # What the proxy told the controller counts, not the answer: a target could imitate the proxy's refusals.

@@ -4,6 +4,7 @@
 
 import base64
 import copy
+import dataclasses
 import json
 import re
 from types import SimpleNamespace
@@ -191,12 +192,25 @@ def test_a_run_that_is_stopped_leaves_the_rest_undecided(play):
 
     def app(request):
         if len(box.sent) == 13:
-            box.on_end()  # the proxy is gone
+            box.on_end("proxy_stopped")
             assert box.over.wait(10)
         return answer(request)
     box.app = app
     played = play(SQL, XSS, GO, box=box)
     assert played.reason == "proxy_stopped" and len(box.sent) == 13
+    assert played.results == [CONFIRMED[0], ("unverified", "run_ended"), ("unverified", "run_ended")]
+
+
+def test_nothing_more_is_sent_or_decided_once_the_sandbox_is_gone(play):
+    """Also if the controller hears of it late: here it hears nothing at all."""
+    class Dying(LabBox):
+        def run(self, command, seconds=None):
+            result = super().run(command, seconds)
+            if len(self.sent) < 13:
+                return result
+            return dataclasses.replace(result, alive=False)  # even if its last answer looks fine
+    played = play(SQL, XSS, GO, box=Dying())
+    assert played.reason == "stopped" and len(played.box.sent) == 13
     assert played.results == [CONFIRMED[0], ("unverified", "run_ended"), ("unverified", "run_ended")]
 
 

@@ -147,11 +147,24 @@ def test_it_stops_when_its_minutes_are_used_up(make, example):
     assert made.execute().reason == "time_budget"
 
 
-def test_it_stops_when_the_proxy_ends(make):
+@pytest.mark.parametrize("reason", ["proxy_stopped", "sandbox_stopped"])
+def test_it_stops_when_the_proxy_or_the_sandbox_ends(make, reason):
     def during(box):
-        box.on_end()
+        box.on_end(reason)
         wait_for_the_end(box)
-    assert make(FakeBox(during)).execute().reason == "proxy_stopped"
+    assert make(FakeBox(during)).execute().reason == reason
+
+
+def test_a_command_that_ends_with_its_sandbox_has_not_finished(make):
+    class Dying(FakeBox):
+        def run(self, command, seconds=None):
+            self.on_end("sandbox_stopped")
+            return Result(137, b"the last words", False, alive=False)
+    made = make(Dying())
+    outcome = made.execute()
+    assert outcome.reason == "sandbox_stopped" and made.sealed() and outcome.problems == ()
+    assert [entry["event"] for entry in made.events()][-2:] == ["command_ended", "run_ended"]
+    assert made.command.result.output == b"the last words"
 
 
 def test_a_supervisor_that_hangs_stops_renewing(make):

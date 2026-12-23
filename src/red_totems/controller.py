@@ -28,11 +28,11 @@ from red_totems.lease import RENEW_SECONDS, Lease
 from red_totems.policy import check_time
 from red_totems.sandbox import OnEvent, Result
 
-SHARED = "shared"  # the part of the run's folder that containers can read; removed at the end
+SHARED = "shared"  # the part of the run's folder that the proxy can read; removed at the end
 
 
 class Containers(Protocol):
-    def start(self, on_event: OnEvent, on_end: Callable[[], None]) -> None: ...
+    def start(self, on_event: OnEvent, on_end: Callable[[str], None]) -> None: ...
     def run(self, command: str, seconds: int | None = None) -> Result: ...
     def cut(self) -> None: ...
     def close(self) -> None: ...
@@ -155,7 +155,7 @@ class Run:
                 raise
 
         try:
-            self._box.start(store, lambda: self.stop("proxy_stopped"))
+            self._box.start(store, self.stop)
             self.stop(task.work(self._box, log))
         except AuditError:
             self.stop("audit_failed")

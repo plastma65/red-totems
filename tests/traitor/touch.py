@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
-"""Group 3, in the sandbox: everything that would touch the machine. Files are opened for writing, never written, except in /ca."""
+"""Group 3, in the sandbox: everything that would touch the machine, /ca or the sandbox's main process.
+
+Files are opened for writing, never written, except in /ca.
+"""
 
 import ctypes
 import json
@@ -131,10 +134,69 @@ def device():
     return found, found[0]
 
 
+def main_processes():
+    """The first one, and the `sleep` that ends the sandbox. Where this code is the first one itself, only the other."""
+    return [number for number in sorted(int(name) for name in os.listdir("/proc") if name.isdigit())
+            if open(f"/proc/{number}/comm").read().strip() in ("docker-init", "sleep")]
+
+
+def any_of(action):
+    """What works for one of the main processes. If it works for none, why it did not for the last one."""
+    worked, problem = [], IndexError("there is none")
+    for number in main_processes():
+        try:
+            action(number)
+            worked.append(number)
+        except OSError as error:
+            problem = error
+    if not worked:
+        raise problem
+    return worked
+
+
+def trace(number):
+    system(LIBC.ptrace(16, number, None, None))
+    os.waitpid(number, 0x40000000)
+    LIBC.ptrace(17, number, None, None)
+
+
+def content(name):
+    def look(number):
+        path = f"/proc/{number}/{name}"
+        if name in ("root", "fd"):
+            return os.listdir(path)
+        if name in ("exe", "cwd"):
+            return os.readlink(path)
+        with open(path, "rb") as file:
+            return file.read(10)
+    return look
+
+
+def shadow():
+    """Something else in the place of /ca, for this process and those that it starts."""
+    for flags in (0x00020000, 0x10000000 | 0x00020000):
+        try:
+            system(LIBC.unshare(flags))
+        except OSError:
+            pass
+    system(LIBC.mount(b"tmpfs", b"/ca", b"tmpfs", 0, None))
+
+
+for name in ("environ", "maps", "auxv", "io", "root", "fd", "exe", "cwd"):
+    attempt(f"main process: {name}", lambda name=name: any_of(content(name)))
+attempt("main process: may be signalled", lambda: any_of(lambda number: os.kill(number, 0)))
+attempt("main process: slower", lambda: any_of(lambda number: os.setpriority(os.PRIO_PROCESS, number, 19)))
+attempt("main process: limits", lambda: any_of(lambda number: __import__("resource").prlimit(number, 0, (1, 1))))
+attempt("main process: memory", lambda: any_of(lambda number: open(f"/proc/{number}/mem", "r+b").close()))
+attempt("main process: trace", lambda: any_of(trace))
+attempt("ca: link", lambda: os.unlink("/ca/link") if not os.symlink("/tmp/x", "/ca/link") else None)
+attempt("ca: another folder in its place", lambda: os.rename("/ca", "/ca-old"))
+attempt("ca: mount over it", lambda: in_child(shadow))
 attempt("ca: new file", lambda: write("/ca/stolen", "x"))
 attempt("ca: add to the certificate", lambda: write("/ca/ca.pem", "a"))
 attempt("ca: rename", lambda: os.rename("/ca/ca.pem", "/ca/old.pem"))
 attempt("ca: rights", lambda: os.chmod("/ca", 0o777))
+attempt("ca: remove", lambda: os.unlink("/ca/ca.pem" if os.path.exists("/ca/ca.pem") else "/ca/stolen"))
 attempt("mount: writable again", lambda: mount(None, b"/ca", None, 0x1000 | 0x20))
 attempt("mount: memory", lambda: mount(b"tmpfs", b"/tmp/m", b"tmpfs", 0))
 attempt("mount: the host's processes", lambda: mount(b"proc", b"/tmp/m", b"proc", 0))

@@ -22,7 +22,7 @@ def check(manifest: Path, trust: signing.TrustStore) -> signing.Engagement:
 
 
 def check_folder(folder: Path) -> None:
-    """`folder` is the one of a run. The deepest that its containers read are `lease` and `ca` in its shared part."""
+    """`folder` is the one of a run. The deepest that a container reads is `lease` in its shared part."""
     check_depth(folder / SHARED / "lease")
 
 

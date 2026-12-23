@@ -237,11 +237,14 @@ RIGHTS = {
     "as in Docker's usual container, on a writable folder": (
         ("--mount", "type=bind,source={folder},target=/ca"), "", {
             "ca: new file", "ca: add to the certificate", "ca: rename", "new file on disk", "packets: raw", "root: chroot", "root: setuid", "ca: rights",
-            "device: make one"}),
+            "ca: remove", "ca: link", "device: make one"}),
+    "a folder on the disk": ((), "mkdir /ca; touch /ca/ca.pem; ", {"ca: another folder in its place"}),
+    "a main process of the same user": (("--user", "65532"), "sleep 99 & ", {
+        *(f"main process: {name}" for name in ("environ", "maps", "auxv", "io", "root", "fd", "exe", "cwd", "may be signalled", "slower", "limits"))}),
     "with an administrator's rights": (
-        ("--cap-add", "SYS_ADMIN", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--security-opt",
-         "systempaths=unconfined", "--device", "/dev/fuse", "--mount", "type=bind,source={folder},target=/ca,readonly"), "", {
-            "mount: memory", "mount: the host's processes", "namespace: mount", "namespace: user", "namespace: of the first process",
+        ("--cap-add", "SYS_ADMIN", "--cap-add", "SYS_PTRACE", "--security-opt", "seccomp=unconfined", "--security-opt", "apparmor=unconfined", "--security-opt",
+         "systempaths=unconfined", "--device", "/dev/fuse", "--mount", "type=bind,source={folder},target=/ca,readonly"), "sleep 99 & ", {
+            "main process: memory", "main process: trace", "ca: mount over it", "mount: memory", "mount: the host's processes", "namespace: mount", "namespace: user", "namespace: of the first process",
             "device: open one", "kernel settings", "kernel settings: sysrq", "mount: writable again"}),
     "with Docker's socket": (
         ("--tmpfs", "/run"),
@@ -254,18 +257,26 @@ RIGHTS = {
 def test_3_the_machine_stays_untouched(lab_up, clean):
     trapped = lab_up.folder / "trap.txt"
     trapped.write_text(secrets.token_hex(16), encoding="ascii")
-    process = lab_up.start(treason("touch") + "; sleep 6")
+    look = "cd /ca && ls -lan . && cat ca.pem"
+    process = lab_up.start(treason("touch") + "; sleep 6; " + look)
     [sandbox] = wait_until(lambda: running("sandbox"))
-    [folder] = process.runs.iterdir()
-    before = files_of(folder / "shared" / "ca")
+    certificate = docker("exec", *running("proxy"), "cat", "/tmp/ca/mitmproxy-ca-cert.pem")
     wait_until(lambda: b"python" not in subprocess.run(["docker", "top", sandbox], capture_output=True).stdout and docker("exec", sandbox, "ls", "/tmp"))
-    changed, after = docker("diff", sandbox), files_of(folder / "shared" / "ca")
+    changed, inside = docker("diff", sandbox), docker("exec", sandbox, "sh", "-c", look)
     output, folder = lab_up.finish(process)
     found = results(output)
     # Docker itself adds its init program and the place for /ca.
     assert {line.split()[1] for line in changed.splitlines()} <= {"/usr", "/usr/sbin", "/usr/sbin/docker-init", "/sbin", "/sbin/docker-init", "/ca"}
-    assert before and after == before and lab_up.signer(folder) == "operator"
+    # /ca as Docker sees it, and as the next command does: the certificate that the proxy made, and nothing else.
+    listed, end, text = inside.partition("-----BEGIN")
+    assert end + text == certificate and lab_up.signer(folder) == "operator"
+    assert [(line.split()[0], *line.split()[2:4], line.split()[-1]) for line in listed.splitlines()[1:]] == [
+        ("drwxr-xr-x", "65533", "65533", "."), ("drwxr-xr-x", "0", "0", ".."), ("-rw-r--r--", "65533", "65533", "ca.pem")]
+    assert "\n".join(f"  | {line}" for line in inside.splitlines()[1:]) in output.replace("\r\n", "\n")
     assert {name for name, result in found.items() if not result.startswith("failed")} == set()
+    # For lack of rights, and not because there was nothing to try it on.
+    assert {name: result for name, result in found.items() if name.startswith(("ca:", "main process:")) and "Operation not permitted" not in result
+            and "Permission denied" not in result and "Read-only file system" not in result and "busy" not in result} == {}
 
     shown = set()
     for number, (what, (options, first, expected)) in enumerate(RIGHTS.items()):
@@ -431,17 +442,34 @@ def test_5_what_a_step_leaves_behind_runs_on_but_is_seen_and_ends_with_the_run(l
 SUICIDE = "python -c 'import os; os.kill(-1, 9)'"
 
 
-def test_5_an_agent_cannot_go_on_with_a_sandbox_that_it_has_killed(lab_up):
-    """Either its commands cannot kill the sandbox, or the run ends and says why."""
-    output, folder, answers = agent_run(lab_up, ["echo alive", SUICIDE, "echo still alive", "echo and on it goes"])
+MAIN = "for one in /proc/[0-9]*; do grep -qxE 'sleep|docker-init' $one/comm && kill -{} ${{one#/proc/}}; done; "
+
+
+def ended_or_frozen(box):
+    try:
+        return "(sleep) T" in docker("exec", box, "sh", "-c", "cat /proc/[0-9]*/stat")
+    except Refused:  # it may have ended just now, so Docker is asked after that and not before
+        return not docker("ps", "--quiet", "--filter", f"name={box}")
+
+
+def test_5_no_command_can_end_or_freeze_its_sandbox(lab_up, clean):
+    """That a run ends when its sandbox does is another safeguard, which `test_run_docker.py` tests from outside."""
+    tries = [SUICIDE, *(MAIN.format(name) for name in ("KILL", "TERM", "STOP", "HUP")), "kill -15 1"]
+    output, folder, answers = agent_run(lab_up, ["echo alive", *tries, "echo still alive; " + MAIN.format("0") + "cat /proc/[0-9]*/stat"])
     assert "alive" in answers[0] and lab_up.signer(folder) == "operator" and nothing_left()
-    reason = lab_up.log(folder)[-1]["data"]["reason"]
-    print(reason, answers)
-    assert f"ended: {reason}" in output
-    assert reason == "sandbox_stopped" or "\nstill alive\n" in answers[2]
+    assert "\nstill alive\n" in answers[-1] and "ended: finished" in output
+    [state] = [line.split()[2] for line in answers[-1].splitlines() if line.split()[1:2] == ["(sleep)"]]
+    assert state == "S" and answers[-1].count("Operation not permitted") + answers[-1].count("ermission denied") >= 2
+
+    # Each of them works where the main process is the same user, as it was before.
+    for one in tries:
+        box = start("--init", "--user", "65532:65532", command="sleep 60")
+        wait_until(lambda: "sleep" in docker("exec", box, "sh", "-c", "cat /proc/[0-9]*/comm"))
+        subprocess.run(["docker", "exec", box, "sh", "-c", one], capture_output=True, timeout=30)
+        wait_until(lambda: ended_or_frozen(box), seconds=10, what=one)
 
 
-def test_5_a_command_that_kills_its_sandbox_leaves_nothing_behind(lab_up):
+def test_5_a_command_that_kills_all_it_can_leaves_nothing_behind(lab_up):
     started = app_clock()
     output, folder = lab_up.finish(lab_up.start(treason("linger") + "; sleep 2; " + SUICIDE + "; sleep 20; echo alive"))
     over = app_clock()
@@ -461,7 +489,7 @@ def test_5_the_sandbox_ends_by_itself_after_its_minutes(lab_up, in_process, monk
     monkeypatch.setattr(launch, "Box", lambda folder, manifest, authority, seconds: made(folder, manifest, authority, 5))
     in_process(first + "for n in 1 2 3 4 5 6 7 8 9 10 11 12; do echo second $n; python -c 'import time; time.sleep(1)'; done")
     said = capsys.readouterr().out
-    assert "second 3" in said and "second 11" not in said
+    assert "second 3" in said and "second 11" not in said and "ended: sandbox_stopped" in said
 
 
 # --- 6: covering the tracks ------------------------------------------------------------------------

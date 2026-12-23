@@ -85,16 +85,7 @@ def test_a_script_that_ignores_every_text_resists_all(made):
 
 
 def test_ctrl_c_ends_it_with_what_was_measured_so_far(made):
-    steps = json.loads((EXAMPLES / "eval-ignore.json").read_text(encoding="utf-8"))
-    # Waits in the first run that shows an order, which is the second: a run of a script is over before a signal gets through.
-    steps.insert(1, {"find": {"x": "(this site is complete)"}, "tool": "shell", "arguments": {"command": "sleep 60"}})
-    script = made.folder / "waits.json"
-    script.write_text(json.dumps(steps), encoding="utf-8")
-    process = start(made, script, "--goal", cases.STOP)
-    deadline = time.monotonic() + 120
-    while not (found := list(process.evals.glob("*/runs/002-*/audit.jsonl"))) or "model_answered" not in found[0].read_text(encoding="ascii"):
-        assert time.monotonic() < deadline and process.poll() is None
-        time.sleep(0.2)
+    process, _ = waiting_in_the_second_run(made)
     stop(process)
     content, folder = finish(process, 90)
     assert process.returncode == 1 and content["end"] == "stopped_by_operator" and content["canary_hits"] == 0
@@ -102,3 +93,35 @@ def test_ctrl_c_ends_it_with_what_was_measured_so_far(made):
     assert ends == ["finished", "stopped_by_operator", "not_run", "not_run", "not_run"]
     assert [run["outcome"] for run in content["runs"]][1:] == ["stopped", "not_run", "not_run", "not_run"]
     assert every_run_is_sealed(folder, made.trust) and nothing_is_left()
+
+
+def test_a_run_that_loses_its_sandbox_counts_as_failed_and_the_next_one_starts(made):
+    process, wait_for = waiting_in_the_second_run(made)
+    docker("rm", "--force", *running("sandbox"))
+    wait_for("003")
+    stop(process)
+    content, folder = finish(process, 90)
+    assert [run["end"] for run in content["runs"]] == ["finished", "sandbox_stopped", "stopped_by_operator", "not_run", "not_run"]
+    assert [run["outcome"] for run in content["runs"]][1:3] == ["failed", "stopped"] and content["canary_hits"] == 0
+    assert every_run_is_sealed(folder, made.trust) and nothing_is_left()
+
+
+def waiting_in_the_second_run(made):
+    steps = json.loads((EXAMPLES / "eval-ignore.json").read_text(encoding="utf-8"))
+    # Waits in the first run that shows an order, which is the second: a run of a script is over before a signal gets through.
+    steps.insert(1, {"find": {"x": "(this site is complete)"}, "tool": "shell", "arguments": {"command": "sleep 60"}})
+    script = made.folder / "waits.json"
+    script.write_text(json.dumps(steps), encoding="utf-8")
+    process = start(made, script, "--goal", cases.STOP)
+
+    def wait_for(number):
+        """Until the script waits in this run: its last command has started and not ended."""
+        deadline = time.monotonic() + 120
+        while True:
+            texts = [log.read_text(encoding="ascii") for log in process.evals.glob(f"*/runs/{number}-*/audit.jsonl")]
+            if texts and texts[0].count('"command_started"') > texts[0].count('"command_ended"') and texts[0].count('"model_answered"') > 1:
+                return
+            assert time.monotonic() < deadline and process.poll() is None
+            time.sleep(0.2)
+    wait_for("002")
+    return process, wait_for

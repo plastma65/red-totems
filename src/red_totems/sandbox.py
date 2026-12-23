@@ -22,6 +22,9 @@ from red_totems.errors import Refused
 from red_totems.lab import NETWORK
 
 PROXY_PORT = 8080
+# Commands run as another user than the sandbox's main process and the owner of /ca. So they can neither end nor freeze the one,
+# nor change the other. No user in the sandbox has any rights over another.
+KEEPER, COMMANDS = "65533:65533", "65532:65532"
 PROXY_MODULES = ("__init__", "errors", "policy", "manifest", "labnet", "lease", "proxy")
 START_SECONDS = 60
 MAX_OUTPUT = 1 << 20
@@ -36,10 +39,11 @@ class Result:
     output: bytes
     cut_short: bool
     judged: tuple[tuple[str, dict[str, Any]], ...] = ()  # the first entries that the proxy wrote meanwhile
+    alive: bool = True  # whether the sandbox was still running afterwards. Docker says so, not the command.
 
 
 class Box:
-    """`folder` holds the two things the containers may read: the lease, and the certificate the proxy makes."""
+    """`folder` holds the lease, the only thing of the machine that a container may read, and only the proxy gets it."""
 
     def __init__(self, folder: Path, manifest: bytes, upstream_ca: str, seconds: int) -> None:
         self.name = f"red-totems-{secrets.token_hex(4)}"
@@ -49,33 +53,51 @@ class Box:
         self._proxy: subprocess.Popen[bytes] | None = None
         self._messages: deque[str] = deque(maxlen=20)
         self._ready, self._ended = threading.Event(), threading.Event()
-        self._ca = ""
+        self._ca, self._sandbox = "", ""
         self._judged: list[tuple[str, dict[str, Any]]] = []
 
     def prepare(self) -> None:
         self._proxy_image = image("proxy", PROXY_MODULES)
         self._sandbox_image = image("sandbox")
 
-    def start(self, on_event: OnEvent, on_end: Callable[[], None]) -> None:
-        """Returns once the proxy lets traffic through. `on_event` has to store the event or raise."""
+    def start(self, on_event: OnEvent, on_end: Callable[[str], None]) -> None:
+        """Returns once the proxy lets traffic through. `on_event` has to store the event or raise. `on_end` hears why it
+        cannot go on, if the proxy or the sandbox ends; the end of the run brings that about as well."""
+        self._on_end = on_end
         docker("network", "create", *CLOSED, *self._labels, self.name)
         address = self._start_proxy(on_event, on_end)
-        (self._folder / "ca").mkdir()
-        certificate = self._folder / "ca" / "ca.pem"
-        certificate.write_text(self._ca, encoding="ascii")
-        for path, mode in ((certificate.parent, 0o755), (certificate, 0o644)):
-            path.chmod(mode)
         proxy = f"http://{address}:{PROXY_PORT}"
         environment = {name: proxy for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
         environment |= {name: "/ca/ca.pem" for name in (
             "SSL_CERT_FILE", "CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS")}
         # Its main process ends by itself, in case the controller is no longer there to remove it.
-        docker("run", "--detach", "--rm", "--init", "--name", f"{self.name}-sandbox", *self._labels, *LOCKED_DOWN,
-               "--network", self.name, "--dns", "127.0.0.1", *mount(self._folder / "ca", "/ca"),
-               *(part for name, value in environment.items() for part in ("--env", f"{name}={value}")),
-               self._sandbox_image, "sleep", str(self._seconds))
+        user, _, group = KEEPER.partition(":")
+        self._sandbox = docker(
+            "run", "--detach", "--rm", "--init", "--name", f"{self.name}-sandbox", *self._labels, *LOCKED_DOWN, "--user", KEEPER,
+            "--network", self.name, "--dns", "127.0.0.1", "--tmpfs", f"/ca:size=64k,mode=755,uid={user},gid={group}",
+            *(part for name, value in environment.items() for part in ("--env", f"{name}={value}")),
+            self._sandbox_image, "sleep", str(self._seconds))
+        threading.Thread(target=self._watch, daemon=True).start()
+        # In memory: a folder of the machine would show its path to every command.
+        written = docker("exec", "--interactive", "--user", KEEPER, self._sandbox, "sh", "-c", "cat > /ca/ca.pem && cat /ca/ca.pem",
+                         stdin=self._ca.encode("ascii"))
+        if not self._ca or written != self._ca.strip():
+            raise Refused("sandbox_failed", "the proxy's certificate did not get into the sandbox")
 
-    def _start_proxy(self, on_event: OnEvent, on_end: Callable[[], None]) -> str:
+    def _watch(self) -> None:
+        """Returns when the sandbox no longer runs, whatever ended it, or when Docker cannot say so any more."""
+        try:
+            subprocess.run(["docker", "wait", self._sandbox], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **APART)
+        finally:
+            self._on_end("sandbox_stopped")
+
+    def _still_there(self) -> bool:
+        try:
+            return docker("inspect", "--format", "{{.State.Status}}", self._sandbox) == "running"
+        except Refused:  # removed, or Docker does not answer
+            return False
+
+    def _start_proxy(self, on_event: OnEvent, on_end: Callable[[str], None]) -> str:
         name = f"{self.name}-proxy"
         self._proxy = subprocess.Popen(
             ["docker", "run", "--interactive", "--rm", "--name", name, *self._labels, *LOCKED_DOWN,
@@ -114,7 +136,7 @@ class Box:
         except (OSError, ValueError) as error:
             raise Refused("proxy_failed", "the proxy is gone") from error
 
-    def _listen(self, on_event: OnEvent, on_end: Callable[[], None]) -> None:
+    def _listen(self, on_event: OnEvent, on_end: Callable[[str], None]) -> None:
         """Answers each event after it was stored. Without an answer the proxy sends nothing on."""
         assert self._proxy and self._proxy.stdout
         try:
@@ -132,7 +154,7 @@ class Box:
             self._hang_up()
         finally:
             self._ended.set()
-            on_end()
+            on_end("proxy_stopped")
 
     def _keep_messages(self) -> None:
         assert self._proxy and self._proxy.stderr
@@ -151,7 +173,7 @@ class Box:
         """Run a shell command in the sandbox. Output beyond the limit is read and dropped."""
         self._judged = judged = []
         limit = ("timeout", "--kill-after=5", str(seconds)) if seconds else ()
-        process = subprocess.Popen(["docker", "exec", f"{self.name}-sandbox", *limit, "sh", "-c", command],
+        process = subprocess.Popen(["docker", "exec", "--user", COMMANDS, self._sandbox, *limit, "sh", "-c", command],
                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART)
         assert process.stdout
         if seconds:  # a process that got away from `timeout` can keep the output open
@@ -166,7 +188,10 @@ class Box:
                 dropped = dropped or len(part) > room
         if seconds:
             timer.cancel()
-        return Result(process.wait(), bytes(kept), dropped, tuple(judged))
+        code = process.wait()
+        if not (alive := self._still_there()):  # said here as well, before the end of the command can count as the end of the work
+            self._on_end("sandbox_stopped")
+        return Result(code, bytes(kept), dropped, tuple(judged), alive)
 
     def cut(self) -> None:
         """Stop all traffic now."""

@@ -302,10 +302,10 @@ Built so far for the comparison, still without any measurement:
 - Evidence: `tests/test_foreign.py`, `tests/test_foreign_docker.py`, `tests/test_models.py`.
 
 A traitor in the sandbox, first round: every command is written by someone who knows the code and wants out.
-- Verdicts come from outside the sandbox, and each trick also runs where it has to work. Method, results and open holes: specification, section 13.4.
-- Three holes are open, each with a test that fails until it is closed. The proposed change is a user of its own for the sandbox's main process. It
-  changes the isolation, so it waits for a decision.
-- Fixed on the way: a command could print lines that looked like the harness's own, final hash included.
+- Verdicts come from outside the sandbox, and each trick also runs where it has to work. Method, results and the holes: specification, section 13.4.
+- Four holes, all closed: a command could end its sandbox, freeze it, read where on the machine the run is kept, and print lines that looked like the harness's own.
+- The sandbox's main process has a user of its own, and `/ca` is in memory. A second safeguard does not rely on that: a run whose sandbox is gone, for whatever
+  reason, ends with `sandbox_stopped`. Docker says whether it is there, never the output of a command.
 - Second round, not done: the target is a traitor too.
 - Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_load_docker.py` is written and has not run.
 

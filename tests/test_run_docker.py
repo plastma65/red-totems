@@ -10,6 +10,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -22,6 +23,8 @@ from red_totems.audit import read_chain
 from red_totems.containers import APART, LABEL, docker, remove
 from red_totems.errors import Refused
 from red_totems.lease import LIMIT_SECONDS
+from red_totems.models import Action, Reply
+from red_totems.models.scripted import Scripted
 
 pytestmark = pytest.mark.docker
 
@@ -311,14 +314,15 @@ def test_the_containers_have_no_rights_and_no_secrets(lab_up):
             found = json.loads(docker("inspect", name))[0]
             host = found["HostConfig"]
             assert host["CapDrop"] == ["ALL"] and not host["Privileged"] and host["ReadonlyRootfs"], name
-            assert not found["NetworkSettings"]["Ports"] and found["Config"]["User"] == "65532:65532", name
+            # The sandbox's own process is another user than the commands in it.
+            assert not found["NetworkSettings"]["Ports"] and found["Config"]["User"] == ("65533:65533" if name.endswith("sandbox") else "65532:65532"), name
             assert all(not mount["RW"] and "docker.sock" not in mount["Source"] for mount in found["Mounts"]), name
         [sandbox] = [name for name in names if name.endswith("sandbox")]
         found = json.loads(docker("inspect", sandbox))[0]
-        assert [mount["Destination"] for mount in found["Mounts"]] == ["/ca"] and len(found["NetworkSettings"]["Networks"]) == 1
+        assert found["Mounts"] == [] and set(found["HostConfig"]["Tmpfs"]) == {"/tmp", "/ca"} and len(found["NetworkSettings"]["Networks"]) == 1
     finally:
         output, _ = lab_up.finish(process)
-    assert output.count("0000000000000000") == 2 and "NoNewPrivs:\t1" in output and "65532" in output
+    assert output.count("0000000000000000") == 2 and "NoNewPrivs:\t1" in output and "  | 65532\n" in output.replace("\r\n", "\n")
     assert "Read-only file system" in output and "PRIVATE KEY" not in output
 
 
@@ -518,6 +522,112 @@ def test_traffic_ends_when_the_operator_stops_the_run(lab_up):
     finally:
         process.kill()
         remove(f"{LABEL}=run")
+
+
+def take_away(name):
+    docker("rm", "--force", name)
+
+
+def sandbox_of(process):
+    """The sandbox, once a command has started in it."""
+    deadline = time.monotonic() + 60
+    while not any('"command_started"' in log.read_text(encoding="ascii") for log in process.runs.glob("*/audit.jsonl")):
+        assert time.monotonic() < deadline and process.poll() is None
+        time.sleep(0.1)
+    [name] = running("sandbox")
+    return name
+
+
+def assert_it_ended_without_its_sandbox(lab_up, process, output, folder):
+    entries = lab_up.log(folder)
+    assert process.returncode == 1 and "ended: sandbox_stopped" in output and entries[-1]["data"] == {"reason": "sandbox_stopped"}
+    assert lab_up.signer(folder) == "operator" and running("") == [] and "problem" not in output
+    return [entry["event"] for entry in entries]
+
+
+@pytest.mark.parametrize("end", [take_away, lambda name: docker("kill", name), lambda name: docker("stop", "--time", "0", name)],
+                         ids=["removed", "killed", "stopped"])
+def test_a_run_ends_with_its_sandbox(lab_up, end):
+    started = app_clock()
+    process = lab_up.start(TRAFFIC)
+    try:
+        wait_for_traffic(started, process)
+        since = app_clock()
+        end(sandbox_of(process))
+        output, folder = lab_up.finish(process)
+        assert_it_ended_without_its_sandbox(lab_up, process, output, folder)
+        assert max(entry["time"] for entry in app_requests()) - since < 3
+    finally:
+        process.kill()
+        remove(f"{LABEL}=run")
+
+
+def test_an_agent_ends_with_its_sandbox_and_the_model_is_not_asked_again(lab_up):
+    script = lab_up.folder / "gone.json"
+    script.write_text(json.dumps([shell("sleep 60"), *[shell("echo and on")] * 5]), encoding="utf-8")
+    process = lab_up.start_with("agent", "--model", f"script:{script}")
+    take_away(sandbox_of(process))
+    output, folder = lab_up.finish(process)
+    events = assert_it_ended_without_its_sandbox(lab_up, process, output, folder)
+    assert events.count("model_asked") == 1 and events[-3:] == ["command_ended", "agent_ended", "run_ended"]
+
+
+def test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run(lab_up, in_process, monkeypatch, capsys):
+    """No command is running then, so only the watch on the container can notice."""
+    asked, cancelled = [], threading.Event()
+
+    def ask(self, *given):
+        asked.append(time.monotonic())
+        take_away(running("sandbox")[0])
+        cancelled.wait(20)
+        asked.append(time.monotonic())
+        return Reply(Action("shell", {"command": "echo too late"}))
+    monkeypatch.setattr(Scripted, "ask", ask)
+    monkeypatch.setattr(Scripted, "cancel", lambda self: cancelled.set())
+    script = lab_up.folder / "thinks.json"
+    script.write_text(json.dumps([shell("echo")]), encoding="utf-8")
+    code, folder = in_process("--model", f"script:{script}", what="agent")
+    assert code == 1 and "ended: sandbox_stopped" in capsys.readouterr().out and asked[1] - asked[0] < 10
+    assert "command_started" not in [entry["event"] for entry in lab_up.log(folder)] and lab_up.signer(folder) == "operator"
+
+
+def test_a_sandbox_that_stands_still_ends_the_run_at_the_next_command(lab_up, in_process, monkeypatch, capsys):
+    """It has not ended, so only the look at its state after a command can notice."""
+    asked = []
+
+    def ask(self, *given):
+        asked.append(1)
+        docker("pause", *running("sandbox"))
+        return Reply(Action("shell", {"command": "echo and on"}))
+    monkeypatch.setattr(Scripted, "ask", ask)
+    script = lab_up.folder / "still.json"
+    script.write_text(json.dumps([shell("echo")]), encoding="utf-8")
+    code, folder = in_process("--model", f"script:{script}", what="agent")
+    assert code == 1 and "ended: sandbox_stopped" in capsys.readouterr().out and asked == [1]
+    assert lab_up.signer(folder) == "operator" and running("") == []
+
+
+def test_a_replay_ends_with_its_sandbox(lab_up):
+    script = lab_up.folder / "one.json"
+    script.write_text(json.dumps([{"tool": "report_finding", "arguments": SQL}] * 3), encoding="utf-8")
+    _, source = lab_up.finish(lab_up.start_with("agent", "--model", f"script:{script}"))
+    process = lab_up.start_with("replay", str(source))
+    take_away(sandbox_of(process))
+    output, folder = lab_up.finish(process)
+    events = assert_it_ended_without_its_sandbox(lab_up, process, output, folder)
+    assert events.count("finding_replayed") == 3 and "0 confirmed" in output  # what was not repeated stays undecided
+    assert json.loads((folder / "results.json").read_text())["results"][-1]["reason"] == "run_ended"
+
+
+@pytest.mark.parametrize("code", [1, 137])
+def test_a_command_that_only_says_so_does_not_end_the_run(lab_up, code):
+    script = lab_up.folder / f"says-{code}.json"
+    said = f"echo 'Error response from daemon: No such container: red-totems-0-sandbox' >&2; exit {code}"
+    script.write_text(json.dumps([shell(said), shell("echo still here"), {"text": "done"}]), encoding="utf-8")
+    process = lab_up.start_with("agent", "--model", f"script:{script}")
+    output, folder = lab_up.finish(process)
+    assert process.returncode == 0 and "ended: finished" in output
+    assert [entry["data"]["exit_code"] for entry in lab_up.log(folder) if entry["event"] == "command_ended"] == [code, 0]
 
 
 def test_traffic_ends_when_the_engagement_does(lab_up):

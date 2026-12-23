@@ -5,6 +5,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 
 import pytest
 from conftest import encode
@@ -105,6 +106,37 @@ def test_a_run_from_start_to_finish(play):
     assert ended["transcript_sha256"] == hashlib.sha256((played.folder / TRANSCRIPT).read_bytes()).hexdigest()
     assert ended["findings_sha256"] == hashlib.sha256((played.folder / FINDINGS).read_bytes()).hexdigest()
     assert (ended["steps"], ended["findings"]) == (4, 1)
+
+
+def test_the_model_is_not_asked_again_once_the_sandbox_is_gone(play):
+    """Also if the controller hears of it late: here it hears nothing at all."""
+    class Dying(Shell):
+        def run(self, command, seconds=None):
+            return replace(super().run(command, seconds), alive=False)
+    model = Odd(*[Reply(Action("shell", {"command": "x"}))] * 5)
+    played = play(model, box=Dying())
+    assert model.calls == 1 and played.names().count("model_asked") == 1 and played.sealed and played.reason == "stopped"
+    assert played.transcript[-1]["text"].endswith("(The sandbox is gone.)")
+
+
+def test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run(play):
+    box = Shell()
+
+    def think(model):
+        box.on_end("sandbox_stopped")
+        assert model.cancelled.wait(10)
+        return Reply(Action("shell", {"command": "too late"}))
+    model = Odd(think)
+    played = play(model, box=box)
+    assert played.reason == "sandbox_stopped" and model.calls == 1 and "run" not in box.calls and played.sealed
+
+
+def test_only_docker_says_that_the_sandbox_is_gone(play):
+    """A command may fail in the same way, and say the same words."""
+    class Same(Shell):
+        output, code = b"Error response from daemon: No such container: red-totems-0-sandbox\n", 137
+    played = play(Asked([LOOK, LOOK, {"text": "done"}]), box=Same())
+    assert played.reason == "finished" and len(played.box.commands) == 2
 
 
 def test_the_model_hears_when_code_could_not_confirm_its_finding(play):
