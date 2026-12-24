@@ -207,6 +207,7 @@ FILLED = {
     "bodies that lack their end": ({"connections": 60, "head": put("Content-Length: 9900000"), "body": 9_899_000}, {("request", "memory_full")}),
     "bodies in chunks": ({"connections": 60, "head": put("Transfer-Encoding: chunked"), "body": 9_899_000, "chunked": True}, {("request", "memory_full")}),
     "heads of 40 MB": ({"connections": 12, "head": "GET http://app.lab/ HTTP/1.1\r\nX: ", "body": 40_000_000}, {("connection", "head_too_large")}),
+    "more after a request that waits": ({"connections": 120, "head": get("silence"), "body": 40_000_000, "rate": 3}, {("request", "memory_full")}),
     "more after a request": ({"connections": 60, "head": get("silence"), "body": 40_000_000}, {("cut", "too_many_bytes")}),
     "heads of 40 MB from the app": ({"connections": 60, "head": get("a header without end")}, {("cut", "head_too_large")}),
     "answers that nobody reads": ({"connections": 60, "head": get("nine megabytes"), "deaf": True}, {("cut", "memory_full")}),
@@ -219,6 +220,7 @@ FILLED = {
 def test_2_whoever_fills_the_proxy_the_next_request_is_answered(traitors, clean, given, entries):  # noqa: F811
     def change(content):
         content["scope"]["state_changes"] = [{"host": "app.lab", "methods": ["PUT"], "path": "/raw"}]
+        content["limits"]["requests_per_second"] = given.get("rate", content["limits"]["requests_per_second"])
     since = clock()
     process = traitors.start(
         f"({treason('fill', {'seconds': 6, 'stay': True, **given})}) & until [ -e /tmp/filled ]; do sleep 0.1; done; "

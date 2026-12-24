@@ -275,6 +275,7 @@ flowchart LR
   sandbox --> lab
   sandbox --> containers
   sandbox --> labnet
+  sandbox --> intake
   lab --> containers
   lab --> labnet
   lab --> foreign
@@ -1105,7 +1106,7 @@ which run inside the proxy's image.
 | PRX-7 | Requests, refused ones included, are spaced out to `requests_per_second`. | `test_requests_are_spaced_out_refused_ones_too` † |
 | PRX-8 | Traffic that is not plain HTTP/1.1 requests and answers reaches nothing. | `test_websocket_is_refused` †, `test_a_tunnel_without_http_reaches_nothing` †, `test_http2_is_not_offered` † |
 | PRX-9 | Disguised hosts, paths and lengths do not get past the proxy when they are mixed and sent at the same time either. | `test_2_no_disguise_gets_past_the_proxy` |
-| PRX-10 | Neither the sandbox nor a target can use up the proxy's memory. While they try, those that have their room keep it, and the next request is answered. | `test_2_whoever_fills_the_proxy_the_next_request_is_answered`, `test_2_the_head_of_an_answer_has_a_limit_like_its_body`, `test_a_body_that_comes_too_late_is_refused_and_the_others_go_on` †, `test_the_most_that_can_be_held_is_far_below_the_memory_of_the_proxy` |
+| PRX-10 | Neither the sandbox nor a target can use up the proxy's memory. While they try, those that have their room keep it, and the next request is answered. | `test_2_whoever_fills_the_proxy_the_next_request_is_answered`, `test_2_the_head_of_an_answer_has_a_limit_like_its_body`, `test_a_body_that_comes_too_late_is_refused_and_the_others_go_on` †, `test_the_most_that_can_be_held_is_far_below_the_memory_of_the_proxy`, `test_what_the_kernel_holds_fits_in_as_well`, `test_the_proxy_does_not_start_where_the_kernel_may_keep_any_amount`, `test_what_the_kernel_still_has_of_an_answer_counts_until_it_is_sent_or_dropped` † |
 | PRX-11 | The head of a request and of an answer, trailers and the lines between chunks have a limit. | `test_the_head_of_a_request_has_a_limit` †, `test_the_head_of_an_answer_has_a_limit` † |
 | PRX-12 | Where the proxy cannot count what it reads, nothing gets through. | `test_without_the_limits_nothing_gets_through` † |
 | PRX-13 | An answer that was cut off never looks complete, and the log says why it was cut. | `test_an_answer_that_comes_too_late_is_refused_and_never_looks_complete` † |
@@ -1578,6 +1579,7 @@ request that would wait more than 30 seconds gets status 429.
 | One connection, in both directions together | 256 KB |
 | Connections that may bring more than that at the same time | 4, each up to 11 MB in each direction |
 | Rest of an answer that the sandbox does not read, after the target is done | 10 s |
+| The kernel's buffers for one connection, on each side of the proxy | 128 KB to receive, 64 KB to send |
 
 These are constants in the code, not settings.
 
@@ -1585,25 +1587,36 @@ These are constants in the code, not settings.
 because `mitmproxy` keeps them in many places: heads without an end, bodies, what follows a request, what waits for a decision, and what the other side does not read. Room is free
 again only when the connection, its target's connection and every decision about it are over. Whoever asks for more than there is gets a refusal; nobody loses what they have.
 
-At most 128 × 256 KB + 4 × 22 MB = 120 MB can be held. Measured in the container, with 512 MB:
+The kernel holds something too: what has arrived and was not read yet, and what was written and has not left yet. It counts as the container's memory, and by default it can be 32 MB for one
+direction of one connection. So its buffers have a limit as well. It is a setting of the container's own network, in force before the first connection, and the proxy does not start without it.
+The kernel also goes on holding what the other side does not read after the proxy has closed a connection, for minutes. So a connection keeps its place until the kernel has sent
+everything. After 10 seconds it is told to drop the rest.
+
+At most 128 × 256 KB + 4 × 22 MB = 120 MB can be held by the proxy, and 128 × 2 × 192 KB = 48 MB by the kernel. Measured in the container, with 512 MB. The peaks are the kernel's own count, and the parts of it were read about 100 times a second:
 
 | Filled with | Peak |
 |---|---|
-| nothing | 61 to 65 MB |
-| 128 heads without an end | 81 MB |
-| 128 heads of 490 lines, with a body | 113 to 125 MB |
-| 60 bodies of 9.9 MB that lack their end, and the same in chunks | 145 to 217 MB |
-| 12 heads of 40 MB from the sandbox, or 60 from the target | 66 to 77 MB |
-| 60 connections that go on sending after their request | 170 to 218 MB |
-| 60 answers of 9 MB that nobody reads | 123 to 134 MB |
-| all of it together | 196 to 225 MB |
-| **80 full bodies whose senders leave at once** | **203 to 323 MB**: 203, 272, 296, 323 and 250 in five measurements |
+| nothing | 69 MB |
+| 128 heads without an end | 87 MB |
+| 128 heads of 490 lines, with a body | 126 MB |
+| 60 bodies of 9.9 MB that lack their end, and the same in chunks | 97 to 126 MB |
+| 12 heads of 40 MB from the sandbox, or 60 without an end from the target | 70 MB |
+| 128 connections that go on sending after their request | 172 to 197 MB |
+| 128 tunnels that do the same | 168 to 172 MB |
+| 128 endless answers, or 128 of 9 MB, that nobody reads | 114 to 143 MB |
+| 80 full bodies whose senders leave at once | 169 to 182 MB |
+| pages read in part, on connections that are over, for 45 seconds | 111 to 113 MB |
+| 110 tunnels with 180 KB each, then full bodies whose senders leave | 197 to 199 MB |
+| tunnels, full bodies and endless answers together | 202 to 205 MB |
+| **128 connections that go on sending and do not read endless answers** | **195 to 213 MB** |
 
-The kernel never had to end the proxy, the next request was answered unless all 128 connections were taken at that moment, and every run went on to `finished`.
+The highest of 52 measurements was 213 MB, and the kernel's part was never more than 17 MB. The kernel never had to end the proxy, the next request was answered unless all 128 connections
+were taken at that moment, and every run went on to `finished`.
 
-In all cases but the last, a byte that is held takes 2 to 3 bytes of memory. Three times 120 MB and the proxy itself would be 425 MB. **The last case shows that this is not an upper bound.** About 60 MB
-were held in it, which explains 245 MB and not 323. The rest is not explained yet. Its senders got rid of 2.5 MB each although the proxy read at most 256 KB from most of them. So a part
-of it may be in the kernel's buffers for connections, which belong to the container's memory too and which the proxy does not count.
+Without the two limits on the kernel's part, the sixth line was 468 MB, of which 246 were the kernel's, and the ninth 203 to 323 MB. With a limit on the buffers alone, the tenth was 272 MB
+and rising: 2,287 connections that the proxy had closed held 132 MB.
+
+A byte that is held takes 2 to 3 bytes of memory. Three times 120 MB, 48 MB and the proxy itself would be 480 MB. That is an estimate, and nothing measured came near it.
 
 A head may be smaller than a body because it costs more: each
 line becomes objects of its own. 64 KB is more than the usual web servers take by default (8 to 32 KB). One read counts as 1 KB at least, so that single bytes do not come for free.
@@ -1996,10 +2009,11 @@ harness, and works alone or together with the agent. Verdicts and controls are a
 
 1. **The proxy's memory had no limit.** The 10 MB held for one body only. Four answers at once with a head of 40 MB each took the proxy's 512 MB, and the kernel killed it. The agent
    alone could do the same, with 60 bodies of 9.9 MB that lack their end, or with 12 heads of 40 MB. No traffic got out, and the log was sealed, but a target or an agent could
-   end any run and any replay like that. Now there are limits for heads, for a connection and for all together (PRX-10 to PRX-14). Seven ways to fill the proxy are tested: each time the
+   end any run and any replay like that. Now there are limits for heads, for a connection and for all together (PRX-10 to PRX-14). Eight ways to fill the proxy are tested: each time the
    next request is answered, and the run goes on to `finished`.
 2. **What nobody read stayed.** Found while measuring the first one: answers that the sandbox asked for and did not read stayed in memory after their connection was closed, 368 MB
    from 60 of them. They are dropped after 10 seconds now, and count until then.
+   The same held for what lay with the kernel, before the proxy had read it and after it had closed a connection. Found while looking for the reason of a peak of 323 MB, see section 10.6.
 3. **A run whose proxy was killed could end as `finished`**, with exit code 0, if the last command ended at the same moment. Seen in each of 3 tries. Now Docker is asked about both
    containers at the end of any work (RUN-9).
 4. **The report did not say that a target can deceive a replay.** It does now (VER-14).
@@ -2009,7 +2023,7 @@ network, the limit on bodies, the escaping of codes, the mark before foreign lin
 answers that prove nothing in a replay. Without the refusal of `101` nothing changed, because `mitmproxy` is also set not to pass on other protocols; with both off a test failed.
 That a neighbour cannot route to the proxy's inner address is Docker's doing: it holds for a container that listens everywhere, too.
 
-The same was done with 20 parts of what closed the holes. Limits that are numbers were set to 4 times their value.
+The same was done with 26 parts of what closed the holes. Limits that are numbers were set to 4 times their value.
 
 | Switched off | Noticed by |
 |---|---|
@@ -2018,6 +2032,9 @@ The same was done with 20 parts of what closed the holes. Limits that are number
 | counting while a decision is pending or an answer is not read, closing what `mitmproxy` leaves open, telling a reader to stop | the checks in the proxy's image |
 | the refusal of an answer that was cut, its log entry, and the two questions whether a connection is counted | the checks in the proxy's image |
 | the controller's question at the end, the question about the proxy, and that Docker's state can be late | unit tests |
+| the size of the kernel's buffers | unit tests |
+| that the proxy asks for their limit before it starts; that its container has it | a proxy without the setting; every run, since the proxy does not start |
+| that a connection keeps its place until the kernel is done, that the rest is dropped after a while, and closing a connection to the target whose client left as it opened | the checks in the proxy's image |
 
 Two of them go unnoticed end to end, for reasons that are known. With 16 connections instead of 4 that may carry more, what the test sends still fits; with 64 it fails. Without the question about
 the proxy, its closed output is noticed while Docker is still being asked about the sandbox; without any question at the end the test fails.

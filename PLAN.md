@@ -312,6 +312,7 @@ A traitor in the sandbox, first round: every command is written by someone who k
   proxy was killed at the last moment ended as `finished`.
 - What the proxy holds has a limit now, for each head, each connection and all together. Its memory was not raised, and requests are still judged only when they are complete. The price: at most
   4 connections at a time may carry more than 256 KB; a fifth is refused with `memory_full`. The limits reach into `mitmproxy`, so tests in its image watch over them.
+  The kernel's buffers for connections count as the container's memory too. They have a limit of their own, and the proxy does not start without it.
 - `finished` needs Docker's word that sandbox and proxy still run. The controller asks, for every kind of work.
 - A target that recognises a replay can deceive it in both directions. That cannot be ruled out; the report and the README say so.
 - Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_target_docker.py`, `tests/traitor_target/`; `tests/test_traitor_load_docker.py`, which loads the machine and runs only when asked to: 7 of 7 on 2026-12-24.

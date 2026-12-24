@@ -19,6 +19,7 @@ from typing import Any
 from red_totems import labnet
 from red_totems.containers import APART, CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
 from red_totems.errors import Refused
+from red_totems.intake import BUFFERS
 from red_totems.lab import NETWORK
 
 PROXY_PORT = 8080
@@ -26,6 +27,7 @@ PROXY_PORT = 8080
 # nor change the other. No user in the sandbox has any rights over another.
 KEEPER, COMMANDS = "65533:65533", "65532:65532"
 PROXY_MODULES = ("__init__", "errors", "policy", "manifest", "labnet", "lease", "intake", "limited", "proxy")
+PROXY_BUFFERS = tuple(part for name, sizes in BUFFERS.items() for part in ("--sysctl", f"net.ipv4.{name}={' '.join(map(str, sizes))}"))
 START_SECONDS = 60
 MAX_OUTPUT = 1 << 20
 MAX_JUDGED = 10
@@ -109,7 +111,7 @@ class Box:
     def _start_proxy(self, on_event: OnEvent, on_end: Callable[[str], None]) -> str:
         name = f"{self.name}-proxy"
         self._proxy = subprocess.Popen(
-            ["docker", "run", "--interactive", "--rm", "--name", name, *self._labels, *LOCKED_DOWN,
+            ["docker", "run", "--interactive", "--rm", "--name", name, *self._labels, *LOCKED_DOWN, *PROXY_BUFFERS,
              "--network", self.name, "--network", f"name={NETWORK},ip={labnet.PROXY[0]},ip6={labnet.PROXY[1]}",
              "--dns", labnet.DNS[0], *mount(self._folder / "lease", "/lease"), self._proxy_image],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **APART)

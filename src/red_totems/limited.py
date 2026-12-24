@@ -9,6 +9,9 @@ connections that are not counted and refuses them.
 from __future__ import annotations
 
 import asyncio
+import socket
+import struct
+import time
 from collections.abc import Callable
 from typing import Any
 
@@ -22,6 +25,7 @@ from mitmproxy.proxy.layers.http._events import ErrorCode, ResponseProtocolError
 from red_totems.intake import ANSWER, HEAD, LINES, REQUEST, Intake
 
 LINGER_SECONDS = 10  # for the rest of an answer, once the connection is over
+ALL_SENT = (5, 6, 7)  # Linux's FIN_WAIT2, TIME_WAIT and CLOSE: the other side has confirmed everything, or is gone
 
 # As mitmproxy defines them, whatever `install` has put there since.
 _Handler, _Server, _Client = mode_servers.ProxyConnectionHandler, _http1.Http1Server, _http1.Http1Client
@@ -86,17 +90,32 @@ class _Unparsed(ReceiveBuffer):
         return line
 
 
-async def _empty(writers: list[Any]) -> None:
-    """What was sent and not yet read by the other side stays in memory, also after the connection was closed."""
-    for writer in writers:
-        writer.close()  # mitmproxy leaves out some, when two reasons to close them come together
-    closing = [asyncio.create_task(writer.wait_closed()) for writer in writers]
-    _, late = await asyncio.wait(closing, timeout=LINGER_SECONDS)
-    for writer in writers:
+async def _finish(writer: Any, sock: socket.socket) -> None:
+    """Closes a connection, and returns once nothing of it is left in memory, neither here nor in the kernel.
+
+    The kernel keeps what the other side does not read long after a program has closed the connection. `sock` is a second
+    handle on it, so it is not closed before the kernel has got rid of everything or was told to drop it.
+    """
+    deadline = time.monotonic() + LINGER_SECONDS
+    writer.close()  # mitmproxy leaves out some, when two reasons to close them come together
+    try:
+        await asyncio.wait_for(writer.wait_closed(), LINGER_SECONDS)
+    except (OSError, TimeoutError):
         writer.transport.abort()  # nothing happens to one that is closed already
-    for task in late:
-        task.cancel()
-    await asyncio.gather(*closing, return_exceptions=True)
+    with sock:
+        try:
+            sock.shutdown(socket.SHUT_RDWR)
+            while sock.recv(65536):
+                pass  # had arrived, and nobody wants it any more
+        except OSError:  # the other side has gone
+            pass
+        pause = 0.001
+        while sock.getsockopt(socket.IPPROTO_TCP, socket.TCP_INFO, 1)[0] not in ALL_SENT:
+            if time.monotonic() > deadline:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))  # drops it, and says so
+                break
+            await asyncio.sleep(pause)
+            pause = min(2 * pause, 0.05)
 
 
 def install(intake: Intake) -> None:
@@ -108,12 +127,32 @@ def install(intake: Intake) -> None:
 
     class Handler(_Handler):
         async def handle_client(self) -> None:
-            self.writers: list[Any] = [transport.writer for transport in self.transports.values()]
+            self.ending: set[asyncio.Task[None]] = set()
+            self.second: dict[Connection, socket.socket] = {}
+            self.over: set[Connection] = set()
+            self.begin(self.client)
             try:
                 await super().handle_client()
-                await _empty(self.writers)
+                for connection in list(self.transports):  # opened, but over before anything was read from it
+                    if self.transports[connection].writer and connection not in self.over:
+                        self.begin(connection)
+                        self.end(connection, self.transports[connection].writer)
+                if self.ending:
+                    await asyncio.wait(self.ending)
             finally:
+                for sock in self.second.values():
+                    sock.close()
                 leave_soon(self.client.id)
+
+        def begin(self, connection: Connection) -> None:
+            if connection not in self.second:
+                self.second[connection] = self.transports[connection].writer.get_extra_info("socket").dup()  # type: ignore[union-attr]
+
+        def end(self, connection: Connection, writer: Any) -> None:
+            self.over.add(connection)
+            task = asyncio.create_task(_finish(writer, self.second.pop(connection)))
+            self.ending.add(task)
+            task.add_done_callback(self.ending.discard)
 
         async def hook_task(self, hook: commands.StartHook) -> None:
             """A hook can go on after its connection has ended, for example while a request waits for its turn."""
@@ -125,8 +164,8 @@ def install(intake: Intake) -> None:
 
         async def handle_connection(self, connection: Connection) -> None:
             transport = self.transports[connection]
-            if connection is not self.client:
-                self.writers.append(transport.writer)
+            writer = transport.writer
+            self.begin(connection)
             part = REQUEST if connection is self.client else ANSWER
             transport.reader = readers[self.client.id, part] = _Reader(  # type: ignore[assignment]
                 transport.reader, intake, self.client.id, part)
@@ -137,6 +176,7 @@ def install(intake: Intake) -> None:
                 readers.pop((self.client.id, part), None)
                 intake.counted.discard(connection.id)
                 intake.limited.discard(connection.id)
+                self.end(connection, writer)
 
     def limit(parser: _http1.Http1Connection, part: str) -> None:
         def refuse() -> None:

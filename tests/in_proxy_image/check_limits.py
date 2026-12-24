@@ -8,8 +8,10 @@ What is sent here are numbers of its own, for the reason given in `test_intake.p
 import asyncio
 import gzip
 import socket
+import threading
 import time
 from http import client
+from pathlib import Path
 
 import pytest
 from check_proxy import GOOD, NAME, Client, answers, connect_to, setup, untouched  # noqa: F401
@@ -169,6 +171,7 @@ def test_an_answer_that_comes_too_late_is_refused_and_never_looks_complete(setup
     says(b"HTTP/1.1 200 OK\r\n\r\n", b"x" * 512 * KB)  # it ends with its connection, so half of it looks like all of it
     with setup.proxy(gate) as port:
         assert len(ask(port, start(setup, "\r\n"))) > 512 * KB
+        wait_until(lambda: not gate.intake._large)  # a moment after the last byte was read
         with hold(port, start(setup, f"Content-Length: {MB}\r\n\r\n", "PUT", "/notes/1"), b"x" * 512 * KB):
             wait_until(lambda: gate.intake._large == 1)
             got = ask(port, start(setup, "\r\n"))
@@ -253,9 +256,83 @@ def test_a_connection_that_mitmproxy_has_left_open_is_closed_at_once(setup):  # 
         async with await asyncio.start_server(until_closed, "127.0.0.1", 0) as server:
             _, writer = await asyncio.open_connection(*server.sockets[0].getsockname())
             began = time.monotonic()
-            await limited._empty([writer])
+            await limited._finish(writer, writer.get_extra_info("socket").dup())
             return time.monotonic() - began
     assert asyncio.run(leftover()) < limited.LINGER_SECONDS / 2
+
+
+def open_to(port):
+    """Connections of this process to that port, as the kernel lists them."""
+    lines = [line.split() for name in ("tcp", "tcp6") for line in Path(f"/proc/self/net/{name}").read_text().splitlines()[1:]]
+    return sum(1 for line in lines if line[2].endswith(f":{port:04X}") and line[3] == "01")
+
+
+def test_a_connection_to_the_target_is_closed_if_its_client_leaves_as_it_opens(setup, answers):  # noqa: F811
+    gate, opened = setup.gate(), threading.Event()
+
+    async def server_connected(data):
+        opened.set()
+        await asyncio.sleep(30)
+    gate.server_connected = server_connected
+    with setup.proxy(gate) as port:
+        with hold(port, start(setup, "\r\n")):
+            assert opened.wait(5) and open_to(setup.port) == 1
+        wait_until(lambda: open_to(setup.port) == 0)
+
+
+@pytest.mark.parametrize("reads_on", [True, False])
+def test_what_the_kernel_still_has_of_an_answer_counts_until_it_is_sent_or_dropped(setup, answers, says, monkeypatch, reads_on):  # noqa: F811
+    """The proxy has written everything and is done. A closed connection would keep its last part for minutes, and no limit would see it."""
+    monkeypatch.setattr(limited, "LINGER_SECONDS", 2)
+    gate = setup.gate()
+    says(b"HTTP/1.1 200 OK\r\nContent-Length: 180000\r\n\r\n" + b"x" * 180_000)
+    with setup.proxy(gate) as port, socket.socket() as sock:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+        sock.settimeout(5)
+        sock.connect(("127.0.0.1", port))
+        sock.sendall(start(setup, "Connection: close\r\n\r\n"))
+        got = 0
+        while got < 160_000:
+            got += len(sock.recv(1000))
+        time.sleep(0.7)
+        assert len(gate.intake._shares) == 1
+        if reads_on:
+            while part := sock.recv(1000):
+                got += len(part)
+            assert got > 180_000 and everything_was_given_back(gate)
+        else:
+            assert everything_was_given_back(gate)
+            with pytest.raises(ConnectionResetError):  # what is missing is never taken for the end
+                while sock.recv(1000):
+                    pass
+
+
+def pushed(sock, seconds=3.0):
+    """How much of what is sent without end gets rid of its sender, although nobody asks for it."""
+    sock.settimeout(0.5)
+    sent, deadline = 0, time.monotonic() + seconds
+    while time.monotonic() < deadline and sent < 20 * MB:
+        try:
+            sent += sock.send(b"x" * 64 * KB)
+        except TimeoutError:
+            pass
+        except OSError:
+            break
+    return sent
+
+
+def test_the_kernel_keeps_little_of_what_the_proxy_does_not_read(setup, answers, monkeypatch):  # noqa: F811
+    """What the proxy has not read yet lies with the kernel, until the proxy reads it or closes the connection."""
+    monkeypatch.setattr(intake, "LARGE_AT_ONCE", 0)  # so the proxy itself reads 256 KB of it, and what is more is the kernel's
+    setup.manifest.limits.requests_per_second = 0.2
+    with setup.proxy(setup.gate()) as port:
+        ask(port, start(setup, "\r\n"))  # now the next one has to wait for 5 seconds
+        with hold(port, start(setup, "\r\n")) as sock:
+            assert 256 * KB <= pushed(sock) < 768 * KB
+
+
+def test_the_limits_on_the_kernels_buffers_are_in_force(setup):  # noqa: F811
+    intake.check_buffers()
 
 
 # --- mitmproxy itself ----------------------------------------------------------------------------

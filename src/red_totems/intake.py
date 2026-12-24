@@ -8,7 +8,9 @@ nobody loses what they already have.
 
     CONNECTIONS * SMALL + LARGE_AT_ONCE * 2 * LONGEST
 
-is then the most that can be held at once. What this comes to in memory was measured: docs/specification.md, section 10.6.
+is then the most that can be held at once. What the kernel holds before the proxy has read it, or after it has written it, comes
+on top of that. It counts as the container's memory too, so `BUFFERS` limits it. What all this comes to in memory was measured:
+docs/specification.md, section 10.6.
 None of these is a setting of the harness.
 """
 
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import gc
 from dataclasses import dataclass, field
+from pathlib import Path
 
 KB, MB = 1 << 10, 1 << 20
 CONNECTIONS = 128  # open at once
@@ -26,7 +29,19 @@ SMALLEST = KB  # what one read counts at least, because each is kept as an objec
 HEAD = 64 * KB  # a request line or status line with its headers; also the trailers, or one line between two chunks
 LINES = 500  # in a head
 
+# For each connection, in bytes: least, at first, most. Settings of the container's own network, so they hold for every connection
+# from its first byte, on both sides of the proxy. The kernel's own limit can be 32 MB for one direction of one connection.
+BUFFERS = {"tcp_rmem": (4 * KB, 64 * KB, 128 * KB), "tcp_wmem": (4 * KB, 16 * KB, 64 * KB)}
+
 REQUEST, ANSWER = "request", "answer"
+
+
+def check_buffers(settings: Path = Path("/proc/sys/net/ipv4")) -> None:
+    """Raises unless the limits on the kernel's buffers are in force here."""
+    for name, (_, _, most) in BUFFERS.items():
+        found = (settings / name).read_text(encoding="ascii").split()
+        if len(found) != 3 or not 0 < int(found[2]) <= most:
+            raise RuntimeError(f"no limit on the buffers of connections: {name} is {' '.join(found)}")
 
 
 @dataclass

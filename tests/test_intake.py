@@ -31,7 +31,7 @@ def fill(intake, client, size, part=REQUEST, piece=65536):
 
 
 def test_the_most_that_can_be_held_is_far_below_the_memory_of_the_proxy():
-    """With 3 times as much memory as what is held, and 65 MB for the proxy itself. One case needed more, see the specification, section 10.6."""
+    """With 3 times as much memory as what is held, and 65 MB for the proxy itself. What the kernel holds comes on top, see below."""
     assert (limits.CONNECTIONS * limits.SMALL + limits.LARGE_AT_ONCE * 2 * limits.LONGEST) * 3 + 65 * MB < 512 * MB
     assert limits.LONGEST > 10 * MB + limits.HEAD  # the largest body that is allowed still fits
 
@@ -41,6 +41,27 @@ def test_the_most_that_can_be_held_is_far_below_the_memory_of_the_proxy():
 def test_no_limit_is_higher_than_what_was_measured(name, most):
     """The other tests, here and in the proxy's image, rely on these numbers."""
     assert 0 < getattr(limits, name) <= most
+
+
+def test_what_the_kernel_holds_fits_in_as_well():
+    """Both sides of every connection, with everything full."""
+    held = limits.CONNECTIONS * 2 * sum(sizes[2] for sizes in limits.BUFFERS.values())
+    assert held <= 48 * MB and all(sizes == tuple(sorted(sizes)) for sizes in limits.BUFFERS.values())
+
+
+@pytest.mark.parametrize("rmem, wmem, fine", [
+    ("4096\t65536\t131072\n", "4096\t16384\t65536\n", True), ("4096\t131072\t33554432\n", "4096\t16384\t65536\n", False),
+    ("4096\t65536\t131072\n", "4096\t16384\t4194304\n", False), ("4096\t65536\t131072\n", None, False),
+    ("", "4096\t16384\t65536\n", False), ("4096\t65536\t0\n", "4096\t16384\t65536\n", False)])
+def test_the_proxy_does_not_start_without_limits_on_the_kernels_buffers(tmp_path, rmem, wmem, fine):
+    for name, text in (("tcp_rmem", rmem), ("tcp_wmem", wmem)):
+        if text is not None:
+            (tmp_path / name).write_text(text, encoding="ascii")
+    if fine:
+        limits.check_buffers(tmp_path)
+    else:
+        with pytest.raises((RuntimeError, OSError)):
+            limits.check_buffers(tmp_path)
 
 
 def test_only_so_many_connections_get_in(intake):

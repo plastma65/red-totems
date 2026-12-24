@@ -35,7 +35,7 @@ from mitmproxy.proxy.server_hooks import ServerConnectionHookData
 from mitmproxy.tools.dump import DumpMaster
 
 from red_totems import limited
-from red_totems.intake import ANSWER, REQUEST, Intake
+from red_totems.intake import ANSWER, REQUEST, Intake, check_buffers
 from red_totems.labnet import in_lab
 from red_totems.lease import POLL_SECONDS, Watch
 from red_totems.manifest import Manifest, parse
@@ -409,6 +409,7 @@ def guard(watch: Watch, leave: Callable[[int], Any] = os._exit) -> None:
 
 
 async def serve(config: dict[str, Any], out: BinaryIO, watch: Watch) -> None:
+    check_buffers()
     loop, channel = asyncio.get_running_loop(), Channel(out)
     folder = Path("/tmp/ca")  # in memory; the key goes away with the container
     folder.mkdir(mode=0o700)
