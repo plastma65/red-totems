@@ -33,11 +33,11 @@ def _networks(*texts: str) -> tuple[Network, ...]:
 
 LOOPBACK_V6 = ipaddress.ip_address("::1")
 
-# Not reachable whatever the manifest says: cloud metadata services, link-local, multicast, "this
-# network", and IPv6 ranges that carry an IPv4 address inside, which would hide the real destination.
+# Not reachable whatever the manifest says: metadata and other services that a cloud offers to its own
+# machines, link-local, multicast, "this network", and IPv6 ranges that carry an IPv4 address inside, which would hide the real destination.
 NEVER = _networks(
-    "0.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32", "224.0.0.0/4", "240.0.0.0/4",
-    "::/96", "fe80::/10", "fec0::/10", "ff00::/8", "fd00:ec2::254/128",
+    "0.0.0.0/8", "169.254.0.0/16", "100.100.100.200/32", "168.63.129.16/32", "224.0.0.0/4", "240.0.0.0/4",
+    "::/96", "fe80::/10", "fec0::/10", "ff00::/8", "fd00:ec2::/32", "fd20:ce::254/128", "fd00:42::42/128",
     "2001::/32", "2002::/16", "64:ff9b::/96", "64:ff9b:1::/48",
 )
 # Reachable only when the manifest lists them.

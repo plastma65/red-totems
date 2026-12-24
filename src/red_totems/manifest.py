@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -143,7 +142,7 @@ def _text(value: Any, where: str, pattern: re.Pattern[str] | None = None) -> str
 
 
 def _number(value: Any, where: str, most: float) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not 0 < value <= most:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value <= most:
         raise ManifestError(where, f"must be a number above 0 and at most {most}")
     return value
 

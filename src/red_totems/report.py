@@ -391,7 +391,8 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "why_own_address": "A random address, put into the input by code, became the target of the redirect.",
         "why_own_condition": "Code added SQL conditions to the input. With true ones the evidence was there, with false ones it was not.",
         "why_not_tied": "The evidence was there, and the comparison did not show it. But with a value of code's own in the input, the answer did "
-                        "not show this kind of weakness, so there may be another explanation.",
+                        "not show this kind of weakness. There may be another explanation, or something that stops it, such as a "
+                        "Content-Security-Policy.",
         "why_left_behind": "The comparison gave the same evidence, but perhaps only because the attack had stored something before.",
         "why_no_rule": "The evidence was repeated, and the comparison did not show it. But code has no rule that tells whether this kind of "
                        "weakness is behind it.",
@@ -449,7 +450,7 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "why_own_address": "Code đặt vào input một địa chỉ ngẫu nhiên, và địa chỉ đó trở thành đích chuyển hướng.",
         "why_own_condition": "Code thêm các điều kiện SQL vào input. Với điều kiện đúng thì có bằng chứng, với điều kiện sai thì không.",
         "why_not_tied": "Có bằng chứng, và ca đối chứng không cho ra bằng chứng đó. Nhưng khi code đặt giá trị của riêng nó vào input, câu trả lời "
-                        "không cho thấy loại điểm yếu này, nên có thể có cách giải thích khác.",
+                        "không cho thấy loại điểm yếu này. Có thể có cách giải thích khác, hoặc có thứ chặn nó lại, chẳng hạn Content-Security-Policy.",
         "why_left_behind": "Ca đối chứng cũng cho ra bằng chứng đó, nhưng có thể chỉ vì trước đó request tấn công đã lưu lại thứ gì.",
         "why_no_rule": "Bằng chứng lặp lại được, và ca đối chứng không cho ra bằng chứng đó. Nhưng code không có quy tắc để biết loại điểm yếu "
                        "này có phải là nguyên nhân hay không.",

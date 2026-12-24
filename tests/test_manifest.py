@@ -75,6 +75,7 @@ def test_a_missing_field_is_refused(example, path):
     ("scope.state_changes.0.methods", []), ("scope.state_changes.0.path", "api"),
     ("limits.requests_per_second", 0), ("limits.requests_per_second", 51), ("limits.requests_per_second", True),
     ("limits.requests_per_second", "3"), ("limits.minutes", 1.5), ("limits.minutes", 0), ("limits.minutes", 1441), ("limits.usd", -1),
+    ("limits.usd", 10**400), ("limits.requests_per_second", 10**400),  # too large for a float
     ("limits.steps", 0), ("limits.steps", 1001), ("limits.steps", None), ("data.models", []), ("data.models", ["self hosted"]),
     ("data.models", ["Claude-API"]), ("data.models", ["*"]), ("data.models", [["self-hosted"]]), ("data.retention_days", 0), ("emergency", []),
 ])

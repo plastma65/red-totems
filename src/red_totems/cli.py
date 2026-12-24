@@ -401,3 +401,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except Refused as refused:
         print(f"refused: {_printable(str(refused).encode(errors='replace'))}", file=sys.stderr)
         return 1
+    except (KeyboardInterrupt, EOFError):  # at a question, or while something is built
+        print("\nstopped before it was done", file=sys.stderr)
+        return 130

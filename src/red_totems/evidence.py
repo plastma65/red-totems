@@ -334,14 +334,18 @@ def _after_text(value: str, at: int, mark: str) -> int:
 class _Page(HTMLParser):
     def __init__(self, mark: str, body: str) -> None:
         super().__init__()
-        self._mark, self._lines, self._inside, self.found = mark, body.split("\n"), "", False
+        self._mark, self._lines, self._inside, self._forbidden, self.found = mark, body.split("\n"), "", False, False
 
     def handle_starttag(self, tag: str, attrs: Sequence[tuple[str, str | None]]) -> None:
         if self._inside:
             return
         if tag in _INERT:
             self._inside = tag
-        elif tag == self._mark and not self._in_comment() and ("onclick", self._mark) in [(name, (value or "").lower()) for name, value in attrs]:
+        elif tag == "meta":
+            given = {name: value or "" for name, value in reversed(attrs)}  # of two with one name, the first counts
+            if given.get("http-equiv", "").strip().lower() == "content-security-policy" and _forbids(given.get("content", "")):
+                self._forbidden = True
+        elif tag == self._mark and not self._forbidden and not self._in_comment() and ("onclick", self._mark) in [(name, (value or "").lower()) for name, value in attrs]:
             self.found = True
 
     def _in_comment(self) -> bool:
@@ -362,11 +366,26 @@ def _header(answer: Answer, wanted: str) -> list[str]:
     return [value for name, value in answer.headers if name.lower() == wanted]
 
 
+def _forbids(policies: str) -> bool:
+    """Whether a Content-Security-Policy (https://www.w3.org/TR/CSP3/) keeps an event handler in an attribute from running."""
+    for policy in policies.split(","):  # each of them has to allow it
+        rules: dict[str, list[str]] = {}
+        for words in filter(None, (rule.lower().split() for rule in policy.split(";"))):
+            rules.setdefault(words[0], words[1:])  # of two with one name, the first counts
+        sources = next((rules[name] for name in ("script-src-attr", "script-src", "default-src") if name in rules), None)
+        if sources is not None and ("'unsafe-inline'" not in sources or any(
+                source.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-", "'strict-dynamic'")) for source in sources)):
+            return True
+        if "allow-scripts" not in rules.get("sandbox", ["allow-scripts"]):
+            return True
+    return False
+
+
 def runs(answer: Answer, mark: str) -> bool:
     """Whether a browser would make an element with a working event handler of the tag <mark onclick=mark>."""
     kinds = [value.partition(";")[0].strip().lower() for value in _header(answer, "content-type")]
     saved = any(value.strip().lower().startswith("attachment") for value in _header(answer, "content-disposition"))
-    if kinds != ["text/html"] or saved or 300 <= answer.status < 400:
+    if kinds != ["text/html"] or saved or 300 <= answer.status < 400 or any(map(_forbids, _header(answer, "content-security-policy"))):
         return False
     page = _Page(mark, answer.body)
     try:

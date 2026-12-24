@@ -868,7 +868,7 @@ field of the query, the form or a JSON body, a header, or a body of another kind
 
 | Kind | Code's own value | It has to show | Reason |
 |---|---|---|---|
-| Cross-site scripting (CWE-79, 80, 83, 86) | the first tag in the input becomes `<q… onclick=q…>` | the tag comes back as an element with that handler: in exactly one `text/html`, not as a download or a redirect, and not inside a comment, an attribute, a script, a `textarea` or the like | `own_markup` |
+| Cross-site scripting (CWE-79, 80, 83, 86) | the first tag in the input becomes `<q… onclick=q…>` | the tag comes back as an element with that handler: in exactly one `text/html`, not as a download or a redirect, and not inside a comment, an attribute, a script, a `textarea` or the like. A Content-Security-Policy, in a header or in the page, must not stop such a handler. | `own_markup` |
 | Open redirect (CWE-601) | the host in the input becomes a random one | the redirect leads to exactly that host, with `Location` resolved as a browser does it. If the attack's host begins or ends with the app's own name, so does the random one. | `own_address` |
 | SQL injection (CWE-89, 564) | a condition such as `AND 'abc'<'xyz'` is added on every side of `OR`: two that are true, two that are false, in random order | the finding's expectations hold with the true ones and not with the false ones. Both hold the same words, so a filter or a word search cannot tell them apart. | `own_condition` |
 
@@ -932,7 +932,7 @@ These reasons are known before anything is sent. The model hears them when it re
 | `no_sql` | is an SQL injection, and the input holds nothing to which a condition can be added, such as an open quote |
 
 `not_tied` means that the evidence was there but code's own value did not show the weakness. It can still be real, for example if
-the app limits the length of the input, if an SQL injection shows only in an error message, or if a condition on every side of `OR` still
+the app limits the length of the input, if a Content-Security-Policy stops an event handler but not every script, if an SQL injection shows only in an error message, or if a condition on every side of `OR` still
 does not decide, as with `ORDER BY` at the end. `left_behind` means that the control
 gave the same evidence, but the attack had put its input into an earlier request, so it may have been stored.
 
@@ -1298,7 +1298,7 @@ Which addresses can be reached:
 
 | Kind of address | Rule |
 |---|---|
-| Link-local, cloud metadata, multicast, "this network", reserved, and IPv6 ranges that carry an IPv4 address | never |
+| Link-local, metadata and other services that a cloud offers to its own machines, multicast, "this network", reserved, and IPv6 ranges that carry an IPv4 address | never |
 | Private, loopback, shared, test and documentation networks | only if `addresses` names a range that lies inside such a network. A wide range such as `0.0.0.0/0` does not count. |
 | Public | if `addresses` is missing or covers it |
 

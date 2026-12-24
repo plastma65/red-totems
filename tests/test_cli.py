@@ -84,6 +84,20 @@ def test_different_passphrases_make_no_key(tmp_path, answers):
     assert not list(tmp_path.glob("approver*"))
 
 
+@pytest.mark.parametrize("end", [KeyboardInterrupt, EOFError])
+def test_a_question_that_nobody_answers_ends_without_a_traceback(tmp_path, monkeypatch, capsys, end):
+    def ask(_):
+        raise end
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("getpass.getpass", ask)
+    try:
+        code = main(["keygen", "approver"])
+    except (KeyboardInterrupt, EOFError):  # it would end the whole test run
+        pytest.fail("it ended with a traceback")
+    assert code == 130
+    assert "stopped" in capsys.readouterr().err and not list(tmp_path.iterdir())
+
+
 def test_a_key_without_a_passphrase_gives_a_warning(answers, capsys):
     answers += ["", ""]
     assert main(["keygen", "approver"]) == 0

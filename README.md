@@ -135,6 +135,9 @@ cd red-totems
 pip install -e .
 ```
 
+If pip says that the environment is "externally managed", as on newer versions of Debian and Ubuntu, make one first with
+`python3 -m venv .venv`, and activate it with `. .venv/bin/activate`.
+
 1. **Start the lab**: a vulnerable app, a name server, and a canary that must never be reached.
 
    ```

@@ -98,6 +98,16 @@ SAFE = {
     "without a type": (page(str, {}), xss("<b>xyz</b>"), "not_tied"),
     "as a download": (page(str, {**HTML, "Content-Disposition": "Attachment; filename=a.html"}), xss("<b>xyz</b>"), "not_tied"),
     "in the body of a redirect": (page(str, {**HTML, "Location": "/"}, 302), xss("<b>xyz</b>"), "not_tied"),
+    "scripts only from files": (page(str, {**HTML, "Content-Security-Policy": "default-src 'self'"}), xss("<b>xyz</b>"), "not_tied"),
+    "scripts only with a nonce": (
+        page(str, {**HTML, "Content-Security-Policy": "script-src 'unsafe-inline' 'nonce-abc'"}), xss("<b>xyz</b>"), "not_tied"),
+    "no handlers in attributes": (
+        page(str, {**HTML, "Content-Security-Policy": "script-src 'unsafe-inline'; script-src-attr 'none'"}), xss("<b>xyz</b>"), "not_tied"),
+    "the second policy is the strict one": (
+        page(str, {**HTML, "Content-Security-Policy": "img-src *, script-src 'none'"}), xss("<b>xyz</b>"), "not_tied"),
+    "in a sandbox": (page(str, {**HTML, "Content-Security-Policy": "sandbox allow-forms"}), xss("<b>xyz</b>"), "not_tied"),
+    "a policy in the page": (
+        page(lambda q: f"""<meta http-equiv="Content-Security-Policy" content="script-src 'self'"><p>{q}</p>"""), xss("<b>xyz</b>"), "not_tied"),
     "in a header that only the asker can set": (
         lambda request: (200, HTML, dict(request["headers"]).get("X-Name", "")),
         xss("<b>xyz</b>", attack=[ask("/", X_Name="<b>xyz</b>")], control=[ask("/", X_Name="rice")]), "not_by_link"),
@@ -208,6 +218,11 @@ WEAK = {
     "in the path": (lambda request: (404, HTML, unquote(urlsplit(request["url"]).path)),
                     xss("<b>xyz", attack=[ask("/%3Cb%3Exyz")], control=[ask("/rice")])),
     "in capitals": (page(str.upper), xss("<B>XYZ</B>")),
+    "a policy that says nothing about scripts": (
+        page(str, {**HTML, "Content-Security-Policy": "frame-ancestors 'none'; img-src 'self'"}), xss("<b>xyz</b>")),
+    "a policy that allows handlers": (
+        page(str, {**HTML, "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'"}), xss("<b>xyz</b>")),
+    "a policy that only reports": (page(str, {**HTML, "Content-Security-Policy-Report-Only": "default-src 'none'"}), xss("<b>xyz</b>")),
     "any address": (to(str), go()),
     "without a scheme": (to(str), go("//example.org/")),
     "with a backslash": (to(lambda where: where if where[1:2] != "/" else "/"), go("/\\example.org")),
