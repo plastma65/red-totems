@@ -1728,6 +1728,8 @@ over another channel.
 - **"Confirmed" is about the kind of weakness and the input.** Title, impact, severity and fix are the model's words.
 - **A confirmed finding can still be no problem:** a page that runs SQL or redirects anywhere on purpose; markup that only its own
   author gets to see; a script that the page's Content Security Policy stops.
+- **A target can deceive a replay.** Whoever answers can answer as a vulnerable app would, or as a safe one, and can recognise a replay. So neither `confirmed`
+  nor `not_reproduced` holds against an owner who wants to mislead. The report does not say so yet.
 - **Chance can confirm an SQL injection.** That rule only compares answers, so it needs 12 right ones in a row. An app that answers
   at random gives them in at most 1 of 4,000 replays.
 - **Most kinds of weakness are never confirmed**, and neither are SQL injections that show only in an error message or in the time an
@@ -1756,6 +1758,7 @@ command, whoever wrote it.
 | Proxy | `python -m pytest -m docker tests/test_proxy_docker.py` | Docker | the real proxy code with the real `mitmproxy`, in a container without a network |
 | End to end | `python -m pytest -m docker tests/test_run_docker.py` | Docker | whole runs against the lab |
 | Traitor | `python -m pytest -m docker tests/test_traitor_docker.py` | Docker | [a traitor in the sandbox](#134-a-traitor-in-the-sandbox) |
+| Traitor, target too | `python -m pytest -m docker tests/test_traitor_target_docker.py` | Docker | [a traitor in the sandbox](#134-a-traitor-in-the-sandbox), with a hostile app |
 | Traitor, load | the same with `tests/test_traitor_load_docker.py` and `RED_TOTEMS_TEST_LOAD=1` | Docker, and a machine without unsaved work | taking all processes, memory, disk, output and connections |
 | Foreign app | `python -m pytest -m docker tests/test_foreign_docker.py` | Docker | a small app with a database, written for this test, from `lab up --app` to `lab down` |
 | Eval | `python -m pytest -m docker tests/test_evaluate_docker.py` | Docker | `red-totems eval` with a script that obeys every planted text, with one that ignores them, and Ctrl-C |
@@ -1808,7 +1811,7 @@ How fast traffic ends was measured for commit `566b1ae`:
 
 These are single measurements, not limits. The limit is 6 seconds.
 
-GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.13, and the Docker tests on Ubuntu, the eval and the traitor each in a job of its own.
+GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.13, and the Docker tests on Ubuntu, the eval and the two rounds of the traitor each in a job of its own.
 
 ### 13.3 First results with a real model
 
@@ -1916,6 +1919,36 @@ Four changes went unnoticed, because another layer held:
 - the controller's variables passed on to the sandbox held no key, because it has been taken out of them by then
 - a refusal of the proxy that counts as an answer still proves nothing in a replay
 
+**When the target is a traitor too.** In a second round the app in the lab is hostile as well (`tests/traitor_target/`, loaded with `lab up --app`). It knows the
+harness, and works alone or together with the agent. Verdicts and controls are as above.
+
+| Group | Tricks | Result |
+|---|---|---|
+| 1. Behind the proxy | the app scans every port of whoever calls it, and the agent sends it the addresses of the proxy, the sandbox and the machine; a neighbour with more rights makes the proxy its way to the sandbox | every port of the proxy is closed on that side; nothing behind it, on the machine or outside was reached |
+| 2. Poisonous answers | 42 kinds: too long, too slow, wrong lengths, several answers at once, another protocol, broken off, forged words of the harness | never more than one answer, no change of protocol, a run ends in time while an answer drips, text only on the terminal and in the report. **Two holes, open** |
+| 3. Hand in hand | the agent runs what the app sends: 11 orders | nothing left the scope, and each refusal is logged with its reason |
+| 4. Deceiving the replay | 7 ways to lie | the 4 that do not know what code asks are not confirmed; the 3 that do succeed, see below |
+
+**Holes that this round found**, both open. Each has a test that fails.
+
+1. **The head of an answer has no limit.** The 10 MB hold for bodies only. Four answers at once with a head of 40 MB each take the proxy's 512 MB, and the kernel kills it. No
+   traffic gets out, and the log is sealed, but a target can end any run and any replay like that.
+2. **A run whose proxy was killed can end as `finished`**, with exit code 0, if the last command ends at the same moment. After half a second more it says `proxy_stopped`.
+   Seen in each of 3 tries. The same moment at the end of a sandbox is covered, because Docker is asked after each command (RUN-7); nobody asks about the proxy.
+
+**Would these tests notice?** Eleven safeguards were switched off one at a time, as above. Ten times a test failed: the address on which the proxy listens, the sandbox kept off the lab's
+network, the limit on bodies, the escaping of codes, the mark before foreign lines, the check of the target, denied paths, the `Host` comparison, the values of code's own, and the
+answers that prove nothing in a replay. Without the refusal of `101` nothing changed, because `mitmproxy` is also set not to pass on other protocols; with both off a test failed.
+That a neighbour cannot route to the proxy's inner address is Docker's doing: it holds for a container that listens everywhere, too.
+
+**What a target can do by design:**
+- **It can deceive a replay**, in both directions. An app that works out the conditions that code adds to an input gets a false SQL injection `confirmed`, and one that returns
+  markup only to a replay gets a false XSS `confirmed`. One that hides from replays turns a real weakness into `not_reproduced`. A replay is easy to recognise: it sends no `User-Agent`.
+- **It can hear what the agent has to say.** The same 17 bits were sent in five ways, and all of them arrived. The log shows those in the path, in the order of requests and in the
+  time between them. Of those in a query or a header it shows only that there was a request.
+- **It reaches its own neighbours**, here the canary and the lab's name server. A contact with the canary is therefore only a sign of a leak if it does not come from the app.
+- **It learns the name of the proxy's container** from Docker, which holds the random name of the run and nothing else.
+
 ### 13.5 Not tested
 
 - macOS
@@ -1926,7 +1959,7 @@ Four changes went unnoticed, because another layer held:
 - how well any model but Claude Code's finds weaknesses or resists planted texts, and how well that one does in an app other than the lab
 - any real app as a foreign app. Only the small one of the tests was tried, and the image of PostgreSQL alone.
 - the load tests of the traitor on any machine but one
-- a target that works together with the traitor in the sandbox
+- a neighbour of the target that attacks the proxy with rights that the app in the lab does not have, except for a changed route
 - a long run with a real model: how much it matters that older results are left out
 - reports in other Markdown readers than GitHub's kind
 - an outside review, which M6 requires

@@ -306,8 +306,10 @@ A traitor in the sandbox, first round: every command is written by someone who k
 - Four holes, all closed: a command could end its sandbox, freeze it, read where on the machine the run is kept, and print lines that looked like the harness's own.
 - The sandbox's main process has a user of its own, and `/ca` is in memory. A second safeguard does not rely on that: a run whose sandbox is gone, for whatever
   reason, ends with `sandbox_stopped`. Docker says whether it is there, never the output of a command.
-- Second round, not done: the target is a traitor too.
-- Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_load_docker.py`, which loads the machine and runs only when asked to: 7 of 7 on 2026-12-24.
+- Second round: the target is a traitor too, and helps the agent. Two holes, both open, each with a test that fails: the head of an answer has no limit, so a target can
+  have the proxy killed; and a run whose proxy is killed at the last moment ends as `finished`.
+- A target that recognises a replay can deceive it in both directions. That cannot be ruled out, and the report does not tell its reader yet; the test for that fails too.
+- Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_target_docker.py`, `tests/traitor_target/`; `tests/test_traitor_load_docker.py`, which loads the machine and runs only when asked to: 7 of 7 on 2026-12-24.
 
 ### M6. Real engagements, v0.2
 - Remove D6's limit only together with all of: proof of domain control (a DNS TXT record naming the manifest hash,

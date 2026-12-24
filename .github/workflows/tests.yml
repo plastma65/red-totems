@@ -36,7 +36,7 @@ jobs:
           python-version: "3.13"
       - run: pip install -e ".[test]"
       - run: docker version
-      - run: python -m pytest -m docker --ignore tests/test_evaluate_docker.py --ignore tests/test_traitor_docker.py --ignore tests/test_traitor_load_docker.py
+      - run: python -m pytest -m docker --ignore tests/test_evaluate_docker.py --ignore tests/test_traitor_docker.py --ignore tests/test_traitor_load_docker.py --ignore tests/test_traitor_target_docker.py
 
   # Hostile code in the sandbox. A job of its own, so that both stay far from the time limit. The load tests are not run here.
   traitor:
@@ -49,6 +49,18 @@ jobs:
           python-version: "3.13"
       - run: pip install -e ".[test]"
       - run: python -m pytest -m docker tests/test_traitor_docker.py
+
+  # The target is hostile too, and works with the sandbox.
+  traitor-target:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[test]"
+      - run: python -m pytest -m docker tests/test_traitor_target_docker.py
 
   # The eval with a script in place of a model: it tests the harness, not a model. The results are in the job's log.
   eval:
