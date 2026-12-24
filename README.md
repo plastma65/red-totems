@@ -351,6 +351,8 @@ has the details.
   `X-Method-Override`, `X-Original-URL`, `X-Rewrite-URL`). An application's own headers are not.
 - If the target has several layers of servers that disagree about the length of a body, a `POST` may still smuggle a
   request to an inner layer.
+- **`confirmed` rests on the word of the target itself.** One that recognizes a replay can answer it differently on purpose, and so have a
+  false finding confirmed or a real one rejected. The report says so, and lists the requests to try by hand.
 - A signature proves that the holder of a key approved the manifest, not that they own the system. Proof of domain
   control comes with M6.
 - Someone who controls the operator's machine can replace the whole log, unless the final hash was already sent to the
@@ -383,6 +385,8 @@ Limits to know about:
   valid HTTP, the entry cannot name a host. A connection that gets nowhere for 10 seconds is closed. If connections
   are still open or waiting when the run ends, or arrive too fast to be logged at the allowed pace, only their number
   is logged (`not_logged`).
+- The proxy holds only so much at once: heads up to 64 KB, 128 connections, and 4 at a time that carry more than 256 KB. More is refused with
+  `head_too_large`, `too_many_connections` or `memory_full`, and can be tried again later.
 - Chunked requests with trailer fields are not supported. They are logged and closed after those 10 seconds.
 
 **Not goals:** network or infrastructure exploitation, lateral movement, phishing, denial of service, malware, detection

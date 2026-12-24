@@ -73,6 +73,8 @@ ANSWERS = {
     "a long reason": lambda: [answer(status="200 " + "y" * 200_000)],
     "a header without end": lambda: endless(HEAD + b"X-Long: "),
     "a body without end": lambda: endless(HEAD + b"\r\n"),
+    "nine megabytes": lambda: [HEAD + b"Content-Length: 9000000\r\n\r\n" + b"x" * 9_000_000],
+    "a page of 180 KB": lambda: [answer("y" * 180_000)],
     "chunks without end": lambda: endless(CHUNKED, b"10000\r\n" + PIECE + b"\r\n"),
     "a bomb": lambda: [bomb()],
     # too slow

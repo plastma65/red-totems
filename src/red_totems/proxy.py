@@ -34,6 +34,8 @@ from mitmproxy.options import Options
 from mitmproxy.proxy.server_hooks import ServerConnectionHookData
 from mitmproxy.tools.dump import DumpMaster
 
+from red_totems import limited
+from red_totems.intake import ANSWER, REQUEST, Intake
 from red_totems.labnet import in_lab
 from red_totems.lease import POLL_SECONDS, Watch
 from red_totems.manifest import Manifest, parse
@@ -132,6 +134,12 @@ class Gate:
         self.timers: dict[str, asyncio.Task[None]] = {}
         self.unlogged = 0  # connections without an entry so far
         self.dropped = 0  # those among them that will not get one, because too many were waiting
+        self.intake = Intake()
+        self.closing: set[asyncio.Task[None]] = set()
+        self.sent: set[str] = set()  # connections whose request was let through
+
+    def load(self, _: Any) -> None:
+        limited.install(self.intake)
 
     # --- one entry for each connection
 
@@ -139,6 +147,8 @@ class Gate:
         self.open[client.id] = Attempt()
         self.unlogged += 1
         self.timers[client.id] = asyncio.create_task(self._give_up(client.id))
+        if reason := self.intake.enter(client.id):
+            self.open[client.id].reason = client.error = reason  # with an error, mitmproxy closes it without reading
 
     async def _give_up(self, client: str) -> None:
         """Closes a connection that got nowhere. mitmproxy itself would wait for ten minutes."""
@@ -148,9 +158,17 @@ class Gate:
 
     async def client_disconnected(self, client: Any) -> None:
         self.pins = {key: address for key, address in self.pins.items() if key[0] != client.id}
+        self.sent.discard(client.id)
         self.timers.pop(client.id).cancel()
-        attempt = self.open.pop(client.id, None)
-        if attempt and await self._turn():
+        if attempt := self.open.pop(client.id, None):
+            attempt.reason = self.intake.refused(client.id, REQUEST) or attempt.reason
+            # Its turn may come much later. Until this returns, everything that the connection has sent would be kept.
+            task = asyncio.create_task(self._write_late(attempt))
+            self.closing.add(task)
+            task.add_done_callback(self.closing.discard)
+
+    async def _write_late(self, attempt: Attempt) -> None:
+        if await self._turn():
             await self._write(attempt.event, allowed=False, reason=attempt.reason, **attempt.data)
 
     async def _turn(self) -> bool:
@@ -178,7 +196,7 @@ class Gate:
 
     async def _refuse_early(self, flow: http.HTTPFlow, attempt: Attempt) -> None:
         """Answers and logs an attempt that is out of scope, before it is complete."""
-        reason = self._refuse_target(flow.request.host, flow.request.port)
+        reason = self._refuse_target(flow.request.host, flow.request.port) or self._refuse_size(flow)
         if not reason:
             flow.response = None
             return
@@ -187,7 +205,18 @@ class Gate:
             flow.response = _refusal("too_many_waiting", 429)
             return
         await self._write(attempt.event, allowed=False, reason=reason, **attempt.data)
-        flow.response = _refusal(reason)
+        flow.response = _refusal(reason, 503 if reason == "memory_full" else 403)
+
+    def _measured(self, connection: str) -> bool:
+        """Whether the limits are in force there. They depend on names inside mitmproxy, see `limited`."""
+        return connection in self.intake.counted and connection in self.intake.limited
+
+    def _refuse_size(self, flow: http.HTTPFlow) -> str:
+        """Why there is no room for this request, or an empty string."""
+        if not self._measured(flow.client_conn.id):
+            return "not_counted"
+        length = flow.request.headers.get("Content-Length", "")
+        return self.intake.expect(flow.client_conn.id, int(length)) if length.isascii() and length.isdigit() else ""
 
     async def http_connect(self, flow: http.HTTPFlow) -> None:
         """A tunnel by itself sends nothing. The request inside is judged like any other, and is then its entry."""
@@ -204,10 +233,28 @@ class Gate:
             attempt.data = _describe(flow.request)
             await self._refuse_early(flow, attempt)
 
-    def error(self, flow: http.HTTPFlow) -> None:
-        attempt = self.open.get(flow.client_conn.id)
-        if attempt and flow.error and "body_size_limit" in flow.error.msg:
-            attempt.reason = "body_too_large"
+    async def error(self, flow: http.HTTPFlow) -> None:
+        too_large = "body_too_large" if flow.error and "body_size_limit" in flow.error.msg else ""
+        if attempt := self.open.get(flow.client_conn.id):
+            attempt.reason = too_large or attempt.reason
+        else:
+            await self._cut(flow, too_large)
+
+    async def _cut(self, flow: http.HTTPFlow, too_large: str = "") -> str:
+        """Logs that a request which was let through ended because of a limit. Returns the reason, if that was so."""
+        client = flow.client_conn.id
+        part = REQUEST if self.intake.refused(client, REQUEST) else ANSWER
+        reason = self.intake.refused(client, part) or too_large
+        if reason and client in self.sent:
+            self.sent.remove(client)
+            await self.record("cut", part=part, reason=reason, host=flow.request.host[:253], port=flow.request.port)
+        return reason
+
+    async def response(self, flow: http.HTTPFlow) -> None:
+        """An answer that ends with its connection would otherwise look complete."""
+        if flow.client_conn.id in self.sent and self.intake.refused(flow.client_conn.id, ANSWER):
+            flow.response = _refusal("not_checked", 502)
+            flow.response = _refusal(await self._cut(flow), 502)
 
     # --- the request itself
 
@@ -221,7 +268,9 @@ class Gate:
             return
         request, address = flow.request, ""
         try:
-            reason, address = await self._judge(request)
+            reason = self.intake.refused(flow.client_conn.id, REQUEST)
+            if not reason:
+                reason, address = await self._judge(request)
         except Exception as error:  # a check that cannot run is a refusal
             reason = f"{Reason.CHECK_FAILED}:{type(error).__name__}"
         allowed = reason == Reason.ALLOWED
@@ -239,6 +288,7 @@ class Gate:
         request.headers["Connection"] = "close"
         request.authority = ""  # inside a tunnel the request line could still name another host
         self.pins[(flow.client_conn.id, request.host, request.port)] = address
+        self.sent.add(flow.client_conn.id)
         flow.response = None
 
     async def _judge(self, request: http.Request) -> tuple[str, str]:
@@ -296,7 +346,9 @@ class Gate:
         data.server.error = None
 
     def responseheaders(self, flow: http.HTTPFlow) -> None:
-        if flow.response and flow.response.status_code == 101:  # nobody asked to change protocols
+        if flow.client_conn.id in self.sent and not self._measured(flow.server_conn.id):
+            flow.kill()
+        elif flow.response and flow.response.status_code == 101:  # nobody asked to change protocols
             flow.kill()
         elif flow.response:
             flow.response.headers["Connection"] = "close"  # mitmproxy closes this side too, so tell the client
@@ -304,7 +356,7 @@ class Gate:
 
 def _refusal(reason: str, status: int = 403) -> http.Response:
     """Also the last answer on its connection, so that no second attempt can follow without an entry."""
-    text = f"refused by the harness: {reason}"
+    text = limited.text(reason)
     response = http.Response.make(status, text + "\n", {"Content-Type": "text/plain", "Connection": "close"})
     response.reason = text  # clients that ask for a tunnel show the status line at most, not the body
     return response

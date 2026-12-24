@@ -25,7 +25,7 @@ PROXY_PORT = 8080
 # Commands run as another user than the sandbox's main process and the owner of /ca. So they can neither end nor freeze the one,
 # nor change the other. No user in the sandbox has any rights over another.
 KEEPER, COMMANDS = "65533:65533", "65532:65532"
-PROXY_MODULES = ("__init__", "errors", "policy", "manifest", "labnet", "lease", "proxy")
+PROXY_MODULES = ("__init__", "errors", "policy", "manifest", "labnet", "lease", "intake", "limited", "proxy")
 START_SECONDS = 60
 MAX_OUTPUT = 1 << 20
 MAX_JUDGED = 10

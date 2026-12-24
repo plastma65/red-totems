@@ -18,6 +18,6 @@ def test_the_proxy_with_the_real_mitmproxy():
                   "COPY checks /checks\nUSER 65532:65532\n")
     tag = build("proxy-checks", {"Dockerfile": dockerfile.encode(), **checks})
     output = docker("run", "--rm", *LOCKED_DOWN, "--network", "none", "--dns", "127.0.0.1", "--entrypoint", "sh", tag, "-c",
-                    "python -m pytest -p no:cacheprovider -q --tb=short /checks/check_proxy.py; echo exit $?", timeout=300)
+                    "python -m pytest -p no:cacheprovider -q --tb=short /checks/check_proxy.py /checks/check_limits.py; echo exit $?", timeout=300)
     print(output)
     assert output.endswith("exit 0") and " skipped" not in output

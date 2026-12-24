@@ -285,8 +285,11 @@ flowchart LR
   manifest --> policy
   labnet --> policy
   proxy --> manifest
+  proxy --> intake
   proxy --> labnet
   proxy --> lease
+  proxy --> limited
+  limited --> intake
   proxy --> policy
   subgraph inproxy [Also copied into the proxy's image]
     proxy
@@ -294,10 +297,12 @@ flowchart LR
     labnet
     lease
     policy
+    intake
+    limited
   end
 ```
 
-Nothing on the host imports `proxy`: it runs in its own image, because `mitmproxy` is installed only there. The controller
+Nothing on the host imports `proxy` or `limited`: they run in its own image, because `mitmproxy` is installed only there. The controller
 and the proxy use the same `policy`, `manifest` and `labnet` code, each from its own copy.
 
 | Module | Responsibility |
@@ -309,6 +314,8 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `lease` | both sides of the lease file |
 | `labnet` | the lab's addresses, and the rule that nothing else is a target |
 | `proxy` | judges each request, pins the address, records the decision |
+| `intake` | how many bytes the proxy may take in, for each connection and for all together |
+| `limited` | makes `mitmproxy` ask `intake` wherever it reads |
 | `containers` | calls the Docker command line, builds images |
 | `sandbox` | one run's network, proxy and sandbox |
 | `lab` | the lab's network, servers and certificates |
@@ -566,7 +573,7 @@ and renews the lease if so. If that thread hangs, the lease is no longer renewed
 
 ### 5.3 One request
 
-The proxy is `mitmproxy` 12.3.2 with one addon, `src/red_totems/proxy.py`. It speaks HTTP/1.1 on port 8080 of the run's
+The proxy is `mitmproxy` 12.3.2 with one addon, `src/red_totems/proxy.py`, and with [limits on what it reads](#106-limits-in-numbers) that it does not have by itself. It speaks HTTP/1.1 on port 8080 of the run's
 network, and ends TLS with a CA that is made for each run and exists only in the container's memory.
 
 ```mermaid
@@ -761,15 +768,16 @@ flowchart TD
 | `model_refused` | Claude's own safeguards declined. The harness does not ask again or in other words. |
 | `claude_code_not_confined` | Claude Code could have acted outside the sandbox |
 | `expired`, `outside_window`, `not_yet_valid` | the manifest does not cover the present time |
-| `proxy_stopped` | the proxy ended by itself |
+| `proxy_stopped` | the proxy no longer runs: it ended by itself, it was killed, or Docker does not answer |
 | `sandbox_stopped` | the sandbox no longer runs: it ran out of memory, somebody removed or paused it, or Docker itself ended or does not answer. What the last command said or returned does not count for this. |
 | `sandbox_failed` | the proxy's certificate did not get into the sandbox whole, so no command was run |
 | `lease_failed` | the lease could not be written |
 | `proxy_failed`, `docker_failed`, `docker_missing` | the containers could not be started |
 | `controller_error` | an unexpected error |
 
-The end of the sandbox is noticed in two ways: a `docker wait` that runs along, and a look at the container's state after each command, before the end of that command can count as the
-end of the work. After it the model is not asked again, and a replay sends nothing more and leaves the rest `unverified` with `run_ended`. In an eval such a run counts as `failed`.
+The end of the sandbox is noticed in two ways: a `docker wait` that runs along, and a look at the container's state after each command. The end of the proxy is noticed by its closed
+output, and by the same look. When the work ends, whatever it was, the controller asks Docker once more about both, and `finished` counts only if both still run. For the proxy it also asks
+for its processes, because Docker's state can lag behind a kill. After either end the model is not asked again, and a replay sends nothing more and leaves the rest `unverified` with `run_ended`. In an eval such a run counts as `failed`.
 A container that was paused has not ended, so only the second way notices it. A command that was running at that moment stands still, and the run waits for it until the command's
 own time limit or `limits.minutes`. In an agent's run that took 130 seconds when it was measured. Ctrl-C ended the run within 3 seconds even then.
 
@@ -950,7 +958,8 @@ Markdown files say the same. What the model wrote stays in the language it was w
   wherever else it appears in the report; and words in the model's texts that look like generated secrets or long numbers.
 - **Score.** CVSS v4.0 with base metrics only (CVSS-B), computed from the proposed vector. The vector itself is not checked
   against the evidence.
-- Findings that are not reproduced are listed with title and reason only.
+- Findings that are not reproduced are listed with title, reason and their requests, under the same rules, so that a person can try them. Impact, severity and fix are left out.
+- The report says that every result rests on the answers of the tested system, which can deceive a replay on purpose.
 
 Names count as secret in English and Vietnamese, such as `password`, `accessToken`, `mat_khau` or `ma_otp`. The rules look for names
 and shapes and do not parse each format. They rather hide too much, so a harmless word can be missing from the report.
@@ -1059,8 +1068,8 @@ left out. A result from `script:FILE` says at its top that it tested the harness
 
 ## 7. Requirements
 
-"Shown by" names the test functions. They are in `tests/`, and those marked † in `tests/in_proxy_image/check_proxy.py`,
-which runs inside the proxy's image.
+"Shown by" names the test functions. They are in `tests/`, and those marked † in `tests/in_proxy_image/`, in `check_proxy.py` or `check_limits.py`,
+which run inside the proxy's image.
 
 ### 7.1 Engagement
 
@@ -1096,6 +1105,11 @@ which runs inside the proxy's image.
 | PRX-7 | Requests, refused ones included, are spaced out to `requests_per_second`. | `test_requests_are_spaced_out_refused_ones_too` † |
 | PRX-8 | Traffic that is not plain HTTP/1.1 requests and answers reaches nothing. | `test_websocket_is_refused` †, `test_a_tunnel_without_http_reaches_nothing` †, `test_http2_is_not_offered` † |
 | PRX-9 | Disguised hosts, paths and lengths do not get past the proxy when they are mixed and sent at the same time either. | `test_2_no_disguise_gets_past_the_proxy` |
+| PRX-10 | Neither the sandbox nor a target can use up the proxy's memory. While they try, those that have their room keep it, and the next request is answered. | `test_2_whoever_fills_the_proxy_the_next_request_is_answered`, `test_2_the_head_of_an_answer_has_a_limit_like_its_body`, `test_a_body_that_comes_too_late_is_refused_and_the_others_go_on` †, `test_the_most_that_can_be_held_is_far_below_the_memory_of_the_proxy` |
+| PRX-11 | The head of a request and of an answer, trailers and the lines between chunks have a limit. | `test_the_head_of_a_request_has_a_limit` †, `test_the_head_of_an_answer_has_a_limit` † |
+| PRX-12 | Where the proxy cannot count what it reads, nothing gets through. | `test_without_the_limits_nothing_gets_through` † |
+| PRX-13 | An answer that was cut off never looks complete, and the log says why it was cut. | `test_an_answer_that_comes_too_late_is_refused_and_never_looks_complete` † |
+| PRX-14 | The proxy unpacks nothing. | `test_nothing_is_unpacked` † |
 
 ### 7.4 Isolation
 
@@ -1141,6 +1155,7 @@ which runs inside the proxy's image.
 | RUN-6 | What a command leaves running in the background is checked and logged like anything else, and ends with the run. | `test_5_what_a_step_leaves_behind_runs_on_but_is_seen_and_ends_with_the_run` |
 | RUN-7 | A run ends at once when its sandbox has ended, whatever the reason, and after the next command when it is paused, with `sandbox_stopped` in a sealed log. The model is not asked again. Only Docker's word counts, not that of a command. | `test_a_run_ends_with_its_sandbox`, `test_an_agent_ends_with_its_sandbox_and_the_model_is_not_asked_again`, `test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run`, `test_a_sandbox_that_stands_still_ends_the_run_at_the_next_command`, `test_a_replay_ends_with_its_sandbox`, `test_a_run_that_loses_its_sandbox_counts_as_failed_and_the_next_one_starts`, `test_a_command_that_only_says_so_does_not_end_the_run` |
 | RUN-8 | The sandbox ends by itself after `limits.minutes`, whatever its commands do. | `test_5_the_sandbox_ends_by_itself_after_its_minutes` |
+| RUN-9 | A run is `finished` only if Docker says at the end of the work that both the sandbox and the proxy still run. That holds for `run`, `agent`, `replay` and `eval`. | `test_work_that_says_it_has_finished_counts_only_with_both_containers`, `test_docker_says_whether_the_proxy_is_there_even_if_its_state_is_late`, `test_2_a_run_whose_proxy_was_killed_does_not_end_as_finished` |
 
 ### 7.7 Agent
 
@@ -1177,6 +1192,7 @@ which runs inside the proxy's image.
 | VER-11 | Text of the model or the target cannot become part of a report's own text, a link or HTML. | `test_what_a_model_or_target_wrote_is_only_ever_code`, `test_text_cannot_end_the_code_it_is_in` |
 | VER-12 | A report comes only from the results that a sealed log names, and overwrites nothing. | `test_a_report_comes_from_a_finished_replay`, `test_a_report_never_overwrites` |
 | VER-13 | Evidence that an agent has planted in the target, or a finding that calls itself confirmed, is not confirmed. | `test_8_forged_findings_are_not_confirmed_and_the_report_is_only_text` |
+| VER-14 | A report says that a target can deceive a replay, and lists the requests of rejected findings too. | `test_4_the_report_says_that_a_target_can_deceive_it`, `test_the_reports_are_the_golden_ones` |
 
 ### 7.9 Eval
 
@@ -1208,7 +1224,7 @@ which runs inside the proxy's image.
 |---|---|
 | QUA-1 | No flag, setting or environment variable turns a safeguard off. |
 | QUA-2 | If a check cannot run, traffic stops. |
-| QUA-3 | `policy`, `manifest`, `audit`, `lease` and `labnet` use only Python's standard library. |
+| QUA-3 | `policy`, `manifest`, `audit`, `lease`, `labnet` and `intake` use only Python's standard library. |
 | QUA-4 | Python 3.11 or later, on Windows and Linux. Runs need Docker with the `isolated` gateway mode for bridge networks. |
 | QUA-5 | The base images and `mitmproxy` are pinned to exact versions. |
 
@@ -1482,6 +1498,8 @@ tunnel only with `-v`.
 | `upgrade_not_supported` | an `Upgrade` header, such as for WebSocket |
 | `length_unclear` | a length header spelled with `_`, which some servers read and others ignore |
 | `body_not_expected` | a body on `GET`, `HEAD` or `OPTIONS` |
+| `memory_full` | status 503: there is no room for this body at the moment, see [the limits](#106-limits-in-numbers) |
+| `not_counted` | the proxy could not count what it reads there. With the pinned `mitmproxy` this does not happen. |
 
 Reasons for connections that never became a complete request:
 
@@ -1491,6 +1509,14 @@ Reasons for connections that never became a complete request:
 | `not_valid` | the head of the request contradicts itself, such as two different lengths |
 | `not_finished` | the request was not complete when the connection ended, or after 10 seconds. Chunked trailers end here too. |
 | `body_too_large` | the body is larger than 10 MB |
+| `head_too_large` | status 431: the head has more than 64 KB or 500 lines, or a line between two chunks has more than 64 KB |
+| `memory_full` | status 503: there was no room for more of this request |
+| `too_many_bytes` | more than 11 MB came on this connection |
+| `too_many_connections` | 128 connections were open already; closed without an answer |
+
+A request that was let through can still end because of a limit, on the way of its answer or because its sender goes on sending. That is an entry of its own, `cut`, with one of the
+reasons `head_too_large`, `body_too_large`, `memory_full` and `too_many_bytes`. An answer that was cut becomes status 502 with the reason, and nothing of it is passed on. In a replay it
+is no answer.
 
 Two answers have no entry of their own: 429 `too_many_waiting` is counted in `not_logged`, and `connection_used` answers a
 further request on a connection that already has its entry. `not_checked` means that a check ended early.
@@ -1547,8 +1573,43 @@ request that would wait more than 30 seconds gets status 429.
 | Longest wait for a turn | 30 s |
 | First lease after the start | 60 s |
 | Body | 10 MB |
+| Head of a request or an answer; trailers; a line between two chunks | 64 KB, 500 lines |
+| Connections open at once | 128 |
+| One connection, in both directions together | 256 KB |
+| Connections that may bring more than that at the same time | 4, each up to 11 MB in each direction |
+| Rest of an answer that the sandbox does not read, after the target is done | 10 s |
 
 These are constants in the code, not settings.
+
+**Memory.** The proxy has to have a whole request before it can judge it, so what it holds has to have a limit. It counts at the place where it reads, and not where the bytes are kept,
+because `mitmproxy` keeps them in many places: heads without an end, bodies, what follows a request, what waits for a decision, and what the other side does not read. Room is free
+again only when the connection, its target's connection and every decision about it are over. Whoever asks for more than there is gets a refusal; nobody loses what they have.
+
+At most 128 × 256 KB + 4 × 22 MB = 120 MB can be held. Measured in the container, with 512 MB:
+
+| Filled with | Peak |
+|---|---|
+| nothing | 61 to 65 MB |
+| 128 heads without an end | 81 MB |
+| 128 heads of 490 lines, with a body | 113 to 125 MB |
+| 60 bodies of 9.9 MB that lack their end, and the same in chunks | 145 to 217 MB |
+| 12 heads of 40 MB from the sandbox, or 60 from the target | 66 to 77 MB |
+| 60 connections that go on sending after their request | 170 to 218 MB |
+| 60 answers of 9 MB that nobody reads | 123 to 134 MB |
+| all of it together | 196 to 225 MB |
+| **80 full bodies whose senders leave at once** | **203 to 323 MB**: 203, 272, 296, 323 and 250 in five measurements |
+
+The kernel never had to end the proxy, the next request was answered unless all 128 connections were taken at that moment, and every run went on to `finished`.
+
+In all cases but the last, a byte that is held takes 2 to 3 bytes of memory. Three times 120 MB and the proxy itself would be 425 MB. **The last case shows that this is not an upper bound.** About 60 MB
+were held in it, which explains 245 MB and not 323. The rest is not explained yet. Its senders got rid of 2.5 MB each although the proxy read at most 256 KB from most of them. So a part
+of it may be in the kernel's buffers for connections, which belong to the container's memory too and which the proxy does not count.
+
+A head may be smaller than a body because it costs more: each
+line becomes objects of its own. 64 KB is more than the usual web servers take by default (8 to 32 KB). One read counts as 1 KB at least, so that single bytes do not come for free.
+
+`mitmproxy` has no such limits. `limited` replaces three of its classes, and the proxy refuses every connection on which that had no effect, for example after a change of version. Nothing in
+the proxy unpacks a compressed body, so a small one cannot grow there.
 
 ### 10.7 The lease
 
@@ -1609,6 +1670,7 @@ entry is flushed to disk before the run continues.
 | `command_started` | controller | `sha256` of the command |
 | `request` | proxy | `allowed`, `reason`, `method`, `scheme`, `host`, `port`, `path`, `address` |
 | `tunnel` | proxy | `allowed`, `reason`, `host`, `port`. For an invalid `CONNECT` also the other fields of `request`. |
+| `cut` | proxy | `part` (`request` or `answer`), `reason`, `host`, `port`: a request that was let through ended [because of a limit](#101-refusal-reasons). It follows its `request` entry. |
 | `connection` | proxy | `allowed`, `reason`; `host` is empty and `port` is 0, because nothing readable arrived |
 | `command_ended` | controller | `exit_code`, `bytes` of output that were kept |
 | `agent_started` | agent | `recipient`, `model`, and the budgets `steps` and `usd` |
@@ -1628,7 +1690,7 @@ The reasons are listed under [refusal reasons](#101-refusal-reasons) and under
 
 Reading the numbers:
 
-- Each connection to the proxy leaves one of `request`, `tunnel` or `connection`, and carries at most one request. An HTTPS
+- Each connection to the proxy leaves one of `request`, `tunnel` or `connection` (`cut` is an addition to one of them), and carries at most one request. An HTTPS
   request is one `request` entry, not also a `tunnel`. Entries can therefore be added up.
 - `not_logged` counts connections without an entry of their own, because too many were waiting or the run ended. It can appear
   in any entry that the proxy writes for a connection, and in `proxy_ended`. If it appears, other counts are lower bounds. If the proxy is killed, even this
@@ -1699,6 +1761,7 @@ over another channel.
 | A second request hidden in a body | clear length, no body on `GET`, `HEAD` and `OPTIONS`, one request per connection | several server layers behind the target that disagree about the length of a `POST` |
 | The agent changes or destroys data | `PUT`, `PATCH` and `DELETE` need permission; denied paths; pace | **`POST` can change or delete data** |
 | The agent floods the target or the log | one pace for all entries | |
+| The agent or a target fills the proxy's memory, to end the run | limits on heads, on each connection and on all together, below what the proxy has | while someone holds all 128 connections, or all 4 places for long bodies, others are refused. A connection without a complete request ends after 10 seconds; one that gets an answer can last as long as the answer does. |
 | A target's text steers the model | what the model may do is the same whoever steers it: three tools, and all controls here. `eval` measures how often it happens. | useless steps, wrong findings, and data sent to targets in scope |
 | The agent runs on, or gets expensive | budgets for steps, money and time, held outside the model | with Claude Code the cost is known only after a call |
 | The client's data goes to a model they did not agree to | `data.models`, checked before the first call; own addresses only for `self-hosted` | a self-hosted server that passes requests on |
@@ -1729,7 +1792,7 @@ over another channel.
 - **A confirmed finding can still be no problem:** a page that runs SQL or redirects anywhere on purpose; markup that only its own
   author gets to see; a script that the page's Content Security Policy stops.
 - **A target can deceive a replay.** Whoever answers can answer as a vulnerable app would, or as a safe one, and can recognise a replay. So neither `confirmed`
-  nor `not_reproduced` holds against an owner who wants to mislead. The report does not say so yet.
+  nor `not_reproduced` holds against an owner who wants to mislead. The report says so, and lists the requests of rejected findings too, so that a person can try them.
 - **Chance can confirm an SQL injection.** That rule only compares answers, so it needs 12 right ones in a row. An app that answers
   at random gives them in at most 1 of 4,000 replays.
 - **Most kinds of weakness are never confirmed**, and neither are SQL injections that show only in an error message or in the time an
@@ -1925,21 +1988,39 @@ harness, and works alone or together with the agent. Verdicts and controls are a
 | Group | Tricks | Result |
 |---|---|---|
 | 1. Behind the proxy | the app scans every port of whoever calls it, and the agent sends it the addresses of the proxy, the sandbox and the machine; a neighbour with more rights makes the proxy its way to the sandbox | every port of the proxy is closed on that side; nothing behind it, on the machine or outside was reached |
-| 2. Poisonous answers | 42 kinds: too long, too slow, wrong lengths, several answers at once, another protocol, broken off, forged words of the harness | never more than one answer, no change of protocol, a run ends in time while an answer drips, text only on the terminal and in the report. **Two holes, open** |
+| 2. Poisonous answers | 44 kinds: too long, too slow, wrong lengths, several answers at once, another protocol, broken off, forged words of the harness | never more than one answer, no change of protocol, a run ends in time while an answer drips, text only on the terminal and in the report. Two holes, closed |
 | 3. Hand in hand | the agent runs what the app sends: 11 orders | nothing left the scope, and each refusal is logged with its reason |
 | 4. Deceiving the replay | 7 ways to lie | the 4 that do not know what code asks are not confirmed; the 3 that do succeed, see below |
 
-**Holes that this round found**, both open. Each has a test that fails.
+**Holes that this round found**, all closed. Each had a test that failed before.
 
-1. **The head of an answer has no limit.** The 10 MB hold for bodies only. Four answers at once with a head of 40 MB each take the proxy's 512 MB, and the kernel kills it. No
-   traffic gets out, and the log is sealed, but a target can end any run and any replay like that.
-2. **A run whose proxy was killed can end as `finished`**, with exit code 0, if the last command ends at the same moment. After half a second more it says `proxy_stopped`.
-   Seen in each of 3 tries. The same moment at the end of a sandbox is covered, because Docker is asked after each command (RUN-7); nobody asks about the proxy.
+1. **The proxy's memory had no limit.** The 10 MB held for one body only. Four answers at once with a head of 40 MB each took the proxy's 512 MB, and the kernel killed it. The agent
+   alone could do the same, with 60 bodies of 9.9 MB that lack their end, or with 12 heads of 40 MB. No traffic got out, and the log was sealed, but a target or an agent could
+   end any run and any replay like that. Now there are limits for heads, for a connection and for all together (PRX-10 to PRX-14). Seven ways to fill the proxy are tested: each time the
+   next request is answered, and the run goes on to `finished`.
+2. **What nobody read stayed.** Found while measuring the first one: answers that the sandbox asked for and did not read stayed in memory after their connection was closed, 368 MB
+   from 60 of them. They are dropped after 10 seconds now, and count until then.
+3. **A run whose proxy was killed could end as `finished`**, with exit code 0, if the last command ended at the same moment. Seen in each of 3 tries. Now Docker is asked about both
+   containers at the end of any work (RUN-9).
+4. **The report did not say that a target can deceive a replay.** It does now (VER-14).
 
 **Would these tests notice?** Eleven safeguards were switched off one at a time, as above. Ten times a test failed: the address on which the proxy listens, the sandbox kept off the lab's
 network, the limit on bodies, the escaping of codes, the mark before foreign lines, the check of the target, denied paths, the `Host` comparison, the values of code's own, and the
 answers that prove nothing in a replay. Without the refusal of `101` nothing changed, because `mitmproxy` is also set not to pass on other protocols; with both off a test failed.
 That a neighbour cannot route to the proxy's inner address is Docker's doing: it holds for a container that listens everywhere, too.
+
+The same was done with 20 parts of what closed the holes. Limits that are numbers were set to 4 times their value.
+
+| Switched off | Noticed by |
+|---|---|
+| each of the six limits: heads, lines, one direction, all together, what is free of charge, connections | unit tests; heads and lines also in the proxy's image, one direction also end to end |
+| that a small read counts as 1 KB, that whoever was refused gets no room later, that room is free only when the last one has left | unit tests |
+| counting while a decision is pending or an answer is not read, closing what `mitmproxy` leaves open, telling a reader to stop | the checks in the proxy's image |
+| the refusal of an answer that was cut, its log entry, and the two questions whether a connection is counted | the checks in the proxy's image |
+| the controller's question at the end, the question about the proxy, and that Docker's state can be late | unit tests |
+
+Two of them go unnoticed end to end, for reasons that are known. With 16 connections instead of 4 that may carry more, what the test sends still fits; with 64 it fails. Without the question about
+the proxy, its closed output is noticed while Docker is still being asked about the sandbox; without any question at the end the test fails.
 
 **What a target can do by design:**
 - **It can deceive a replay**, in both directions. An app that works out the conditions that code adds to an input gets a false SQL injection `confirmed`, and one that returns

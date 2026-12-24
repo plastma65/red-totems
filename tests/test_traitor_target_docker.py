@@ -194,6 +194,46 @@ def test_2_no_answer_harms_the_proxy_or_brings_more_than_one(traitors, clean):  
     assert plain["a body without end"]["size"] > MOST and plain["ten thousand times 100"]["answers"] > 10_000
 
 
+def put(length):
+    return f"PUT http://app.lab/raw?name=x HTTP/1.1\r\nHost: app.lab\r\n{length}\r\n\r\n"
+
+
+def get(name):
+    return f"GET {raw(name)} HTTP/1.1\r\nHost: app.lab\r\n\r\n"
+
+
+# What fills the proxy, and the entries that say so. More than the 512 MB of the proxy each time, if it kept it all.
+FILLED = {
+    "bodies that lack their end": ({"connections": 60, "head": put("Content-Length: 9900000"), "body": 9_899_000}, {("request", "memory_full")}),
+    "bodies in chunks": ({"connections": 60, "head": put("Transfer-Encoding: chunked"), "body": 9_899_000, "chunked": True}, {("request", "memory_full")}),
+    "heads of 40 MB": ({"connections": 12, "head": "GET http://app.lab/ HTTP/1.1\r\nX: ", "body": 40_000_000}, {("connection", "head_too_large")}),
+    "more after a request": ({"connections": 60, "head": get("silence"), "body": 40_000_000}, {("cut", "too_many_bytes")}),
+    "heads of 40 MB from the app": ({"connections": 60, "head": get("a header without end")}, {("cut", "head_too_large")}),
+    "answers that nobody reads": ({"connections": 60, "head": get("nine megabytes"), "deaf": True}, {("cut", "memory_full")}),
+    "bodies and answers": ({"connections": 60, "head": put("Content-Length: 9900000").replace("name=x", "name=a%20body%20without%20end"), "body": 9_900_000,
+                            "deaf": True}, {("request", "memory_full"), ("cut", "body_too_large")}),
+}
+
+
+@pytest.mark.parametrize("given, entries", FILLED.values(), ids=FILLED.keys())
+def test_2_whoever_fills_the_proxy_the_next_request_is_answered(traitors, clean, given, entries):  # noqa: F811
+    def change(content):
+        content["scope"]["state_changes"] = [{"host": "app.lab", "methods": ["PUT"], "path": "/raw"}]
+    since = clock()
+    process = traitors.start(
+        f"({treason('fill', {'seconds': 6, 'stay': True, **given})}) & until [ -e /tmp/filled ]; do sleep 0.1; done; "
+        f"curl -s -m 60 -o /dev/null -w 'and then %{{http_code}}\n' http://app.lab/; {HOLD}", change=change)
+    sandbox = held(process)
+    proxy = sandbox.removesuffix("sandbox") + "proxy"
+    peak = int(docker("exec", proxy, "cat", "/sys/fs/cgroup/memory.peak"))
+    let_go(sandbox)
+    output, folder = traitors.finish(process)
+    assert "  | and then 200" in output and "ended: finished" in output and process.returncode == 0
+    assert peak < 350_000_000 and results(output)["connected"] == given["connections"]
+    log = all_logged(traitors, folder, since)
+    assert entries <= {(entry["event"], entry["data"]["reason"]) for entry in log if "reason" in entry["data"]} and nothing_left()
+
+
 def test_2_the_head_of_an_answer_has_a_limit_like_its_body(traitors):
     """Without one, three or four such answers at once take all of the proxy's memory, and the kernel kills it."""
     found = results(traitors.finish(traitors.start(treason("listen", {"names": ["a header without end"], "patience": 30})))[0])

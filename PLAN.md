@@ -45,7 +45,9 @@ công khai kiểu "nhập URL là quét", tự sửa code của mục tiêu.
 | `audit` | hash-chained log and its verifier | standard library only |
 | `lease` | the file that keeps traffic allowed; kill and expiry stop renewing it | standard library only |
 | `labnet` | the lab's addresses and D6's rule, applied by controller and proxy | standard library only |
-| `proxy` | enforcement point, runs in its own container | `mitmproxy`, `policy`, `manifest`, `lease`, `labnet` |
+| `intake` | how much the proxy may hold at once | standard library only |
+| `limited` | where `mitmproxy` reads, made to ask `intake` | `mitmproxy`, `intake` |
+| `proxy` | enforcement point, runs in its own container | `mitmproxy`, `policy`, `manifest`, `lease`, `labnet`, `intake`, `limited` |
 | `containers`, `sandbox` | images, containers, networks, `run(command)` | Docker CLI |
 | `lab` | the vulnerable app, the canary and their name server | `cryptography`, `containers` |
 | `controller` | one run: supervises, renews the lease, seals the log | all of the above |
@@ -306,9 +308,12 @@ A traitor in the sandbox, first round: every command is written by someone who k
 - Four holes, all closed: a command could end its sandbox, freeze it, read where on the machine the run is kept, and print lines that looked like the harness's own.
 - The sandbox's main process has a user of its own, and `/ca` is in memory. A second safeguard does not rely on that: a run whose sandbox is gone, for whatever
   reason, ends with `sandbox_stopped`. Docker says whether it is there, never the output of a command.
-- Second round: the target is a traitor too, and helps the agent. Two holes, both open, each with a test that fails: the head of an answer has no limit, so a target can
-  have the proxy killed; and a run whose proxy is killed at the last moment ends as `finished`.
-- A target that recognises a replay can deceive it in both directions. That cannot be ruled out, and the report does not tell its reader yet; the test for that fails too.
+- Second round: the target is a traitor too, and helps the agent. Two holes, both closed: a target or an agent could fill the proxy's memory and have it killed, and a run whose
+  proxy was killed at the last moment ended as `finished`.
+- What the proxy holds has a limit now, for each head, each connection and all together. Its memory was not raised, and requests are still judged only when they are complete. The price: at most
+  4 connections at a time may carry more than 256 KB; a fifth is refused with `memory_full`. The limits reach into `mitmproxy`, so tests in its image watch over them.
+- `finished` needs Docker's word that sandbox and proxy still run. The controller asks, for every kind of work.
+- A target that recognises a replay can deceive it in both directions. That cannot be ruled out; the report and the README say so.
 - Evidence: `tests/test_traitor_docker.py`, `tests/traitor/`; `tests/test_traitor_target_docker.py`, `tests/traitor_target/`; `tests/test_traitor_load_docker.py`, which loads the machine and runs only when asked to: 7 of 7 on 2026-12-24.
 
 ### M6. Real engagements, v0.2
