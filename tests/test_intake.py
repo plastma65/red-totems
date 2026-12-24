@@ -49,6 +49,11 @@ def test_what_the_kernel_holds_fits_in_as_well():
     assert held <= 48 * MB and all(sizes == tuple(sorted(sizes)) for sizes in limits.BUFFERS.values())
 
 
+def test_the_buffers_are_not_so_small_that_long_bodies_come_late():
+    """Measured, see the specification, section 10.6. A test of the time itself would depend on the machine."""
+    assert all(sizes[2] >= 32 * KB for sizes in limits.BUFFERS.values())
+
+
 @pytest.mark.parametrize("rmem, wmem, fine", [
     ("4096\t65536\t131072\n", "4096\t16384\t65536\n", True), ("4096\t131072\t33554432\n", "4096\t16384\t65536\n", False),
     ("4096\t65536\t131072\n", "4096\t16384\t4194304\n", False), ("4096\t65536\t131072\n", None, False),

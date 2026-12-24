@@ -59,7 +59,8 @@ while time.monotonic() < END and chosen.get_map():
         sock = key.fileobj
         try:
             if happened & selectors.EVENT_WRITE:
-                sent = sock.send(PIECE[:left[sock]])
+                at = (GIVEN["body"] - left[sock]) % len(PIECE)  # a piece that was sent in part goes on where it stopped, else chunks are broken
+                sent = sock.send(PIECE[at:at + left[sock]])
                 left[sock] -= sent
                 found["sent"] += sent
                 if GIVEN.get("piece", 65536) < 1000:

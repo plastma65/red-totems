@@ -1599,7 +1599,7 @@ At most 128 × 256 KB + 4 × 22 MB = 120 MB can be held by the proxy, and 128 ×
 | nothing | 69 MB |
 | 128 heads without an end | 87 MB |
 | 128 heads of 490 lines, with a body | 126 MB |
-| 60 bodies of 9.9 MB that lack their end, and the same in chunks | 97 to 126 MB |
+| 60 bodies of 9.9 MB that lack their end, and the same in chunks | 124 to 126 MB |
 | 12 heads of 40 MB from the sandbox, or 60 without an end from the target | 70 MB |
 | 128 connections that go on sending after their request | 172 to 197 MB |
 | 128 tunnels that do the same | 168 to 172 MB |
@@ -1610,11 +1610,27 @@ At most 128 × 256 KB + 4 × 22 MB = 120 MB can be held by the proxy, and 128 ×
 | tunnels, full bodies and endless answers together | 202 to 205 MB |
 | **128 connections that go on sending and do not read endless answers** | **195 to 213 MB** |
 
-The highest of 52 measurements was 213 MB, and the kernel's part was never more than 17 MB. The kernel never had to end the proxy, the next request was answered unless all 128 connections
+The highest of 54 measurements was 213 MB, and the kernel's part was never more than 17 MB. The kernel never had to end the proxy, the next request was answered unless all 128 connections
 were taken at that moment, and every run went on to `finished`.
 
 Without the two limits on the kernel's part, the sixth line was 468 MB, of which 246 were the kernel's, and the ninth 203 to 323 MB. With a limit on the buffers alone, the tenth was 272 MB
 and rising: 2,287 connections that the proxy had closed held 132 MB.
+
+**Speed.** Buffers that are too small make every connection slower, and a body has 10 seconds to arrive. Bodies of 10 MB were sent to the lab's app, alone and four at once, while the sandbox kept
+its processors busy and loaded other pages:
+
+| Buffers to receive, to send | Slowest of four at once |
+|---|---|
+| no limit | 2.3 s |
+| 128 KB, 64 KB | 1.5 s |
+| 32 KB, 32 KB | 1.9 s |
+| 16 KB, 16 KB | 3.3 s |
+
+So the limit costs nothing that can be measured here. A test keeps the buffers at 32 KB or more, and does not measure the time. In a second series, with nothing but the four bodies, most took
+0.6 to 1.0 s, and 1.7 to 2.5 s with 4 KB. But the first four in each run were slower for another reason, up to 3.5 s and 4.3 s. No limit in between would hold on every machine.
+
+The limit will cost something for a target that is far away: one connection carries at most what fits into a buffer for each round trip. With 100 ms that would be
+about 1 MB a second. This is an estimate, not a measurement; the 10 seconds are not affected, since they are for the way from the sandbox to the proxy.
 
 A byte that is held takes 2 to 3 bytes of memory. Three times 120 MB, 48 MB and the proxy itself would be 480 MB. That is an estimate, and nothing measured came near it.
 
