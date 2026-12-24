@@ -142,7 +142,8 @@ pip install -e .
    ```
 
 2. **Make two keys**, one for the approver and one for the operator, and trust both. In a real engagement the approver
-   makes their own key, and you compare its fingerprint with them over another channel.
+   makes their own key, and you compare its fingerprint with them over another channel. `keygen` asks for a passphrase twice and
+   shows nothing while you type. It prints the fingerprint that `trust add` needs.
 
    ```
    red-totems keygen approver
@@ -152,12 +153,15 @@ pip install -e .
    ```
 
 3. **Write and sign the manifest.** Copy [examples/lab.example.json](examples/lab.example.json) to `lab.json`, put the
-   approver's fingerprint in `approver.key_id`, and set `valid` to a period that includes now.
+   approver's fingerprint in `approver.key_id`, and set `valid` to a period that includes now: the dates in the example are only an
+   example. `sign` shows what the manifest allows, and asks you to type the engagement's id, here `LAB-001`.
 
    ```
    red-totems sign lab.json --key approver.key
    red-totems verify lab.json
    ```
+
+   Every change needs a new signature. `sign` never overwrites one, so delete `lab.json.sig` first.
 
 4. **Run commands in the sandbox.** The first one is in scope. The second one is refused by the proxy.
 
