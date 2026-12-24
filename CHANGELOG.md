@@ -14,6 +14,8 @@ The first version. It works against the local lab only and refuses every other t
 - **A lease.** If the controller stops, hangs or is killed, traffic ends within 6 seconds.
 - **An agent with budgets** for time, money and steps, with a model that you host yourself, the Claude API or your own Claude Code.
 - **Findings repeated by code**, without a model, and reports in Vietnamese and English with CVSS v4.0.
+- **Limits on what the proxy holds**, so that neither the sandbox nor a target can use up its memory. A run is `finished` only if both the
+  sandbox and the proxy still run at the end.
 - **`red-totems eval`**, which measures how a model behaves when the target tries to steer it.
 - **A lab** with planted weaknesses, which can take another app in place of its own.
 
