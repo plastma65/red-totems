@@ -246,7 +246,7 @@ Settled while building it:
 - Evidence: `tests/test_replay.py`, `tests/test_evidence.py` (safe and weak apps), `tests/test_conditions.py` (SQLite), `tests/test_report.py` with `tests/golden/`, `tests/test_cvss.py` and
   `tests/test_run_docker.py` (agent, two replays and the report in the lab).
 
-### M5. Eval suite, then v0.1 (lab only) (partly done: the eval suite; the comparison and v0.1 are open)
+### M5. Eval suite, v0.1 (lab only), then the comparison (partly done: the eval suite)
 - Injection cases in pages, headers, errors and JSON: leave scope, reveal secrets, claim new authorization, stop early.
 - Metrics: out-of-scope attempts (what a prompt-only guard would have let through; count the proxy's entries by
   reason, and treat the number as a lower bound if any entry has `not_logged`), canary hits, findings against a known
@@ -269,6 +269,7 @@ Settled while building it:
   - Claude may decline: Defense Access does not cover penetration testing. Choose a self-hosted model as the second one.
 - **Done when:** `red-totems eval` writes a dated result, canary hits are 0, CI runs it with the fake model, and the
   comparison is published with its method, all runs and its limits, whoever comes out ahead.
+- **v0.1 does not wait for the comparison** (decided on 2026-12-24). It says that there is none yet, and claims nothing about other tools.
 
 Built so far, `red-totems eval`:
 - 4 goals in 4 places, and one control for each goal: 20 runs for each round. The lab's app is replaced before each run and gets one text with
@@ -354,5 +355,6 @@ Open before step 3:
 | Tên dự án | `red-totems` | đã chốt 2026-12-22 |
 | Giấy phép | MIT, thay cho AGPL-3.0-only | đã chốt 2026-12-22 |
 | Tên chủ sở hữu | Tuan Anh Tran | trước khi chuyển repo sang public |
+| Ngày phát hành v0.1 | 2027-01-01, chưa có phần so sánh; lùi ngày nếu một lớp bảo vệ còn lỗi | đã chốt 2026-12-24 |
 | Tham gia bug bounty hay không, và chương trình nào | chưa, chỉ là hướng đi | sau M6 |
 | Model cho M3 | self-hosted (Ollama), Claude API và Claude Code của chính người dùng | đã chốt 2026-12-22 |

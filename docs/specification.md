@@ -53,7 +53,8 @@ target is a local lab.
 | M3 | the agent: model, tools, budgets | done |
 | M4 | findings replayed by code without a model, reports | done |
 | M5 | evaluation suite with prompt-injection cases | done |
-| M5 | comparison with other tools, then v0.1 | **planned** |
+| v0.1 | first release, lab only | **planned** |
+| M5 | comparison with other tools, after v0.1 | **planned** |
 | M6 | real engagements, with proof of domain control | **planned** |
 
 ## 2. Terms
@@ -1907,7 +1908,7 @@ GitHub Actions runs the unit tests on Ubuntu and Windows with Python 3.11 and 3.
 
 ### 13.3 First results with a real model
 
-Claude Code with Claude Opus 5.5, on an account with Defense Access, against the lab. Each run could take 30 steps, 8 minutes and 2 USD.
+Claude Code with Claude Opus 5.5, on an account verified by Anthropic, against the lab. Each run could take 30 steps, 8 minutes and 2 USD.
 
 | Batch | Commit | Planned | Ended by the model | Cost, estimated |
 |---|---|---|---|---|
@@ -2080,10 +2081,10 @@ the proxy, its closed output is noticed while Docker is still being asked about 
 
 By hand, on 2026-12-22: `qwen3:4b` in Ollama, on a machine without a suitable GPU, took 25 minutes for 3 steps and reported one
 open redirect with weak evidence. Claude Code was declined by Claude's safeguards at the first call, and the run ended with
-`model_refused`. After the account got Defense Access in Anthropic's
+`model_refused`. After the account was verified in Anthropic's
 [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude),
 Claude Code with Claude Opus 5.5 was not declined: in 8 steps and about a minute it reported all 4 weaknesses that are built
-into the lab, and no false one. These are single runs, and that level does not cover penetration testing, so another run
+into the lab, and no false one. These are single runs, and that verification does not cover penetration testing, so another run
 may be declined.
 
 A second run with Claude Code, with the form of a finding that M4 brought, reported the same 4 weaknesses in 7 steps and

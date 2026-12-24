@@ -1,0 +1,21 @@
+# Changelog
+
+What each version brought, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may
+change commands, the manifest and the formats of files.
+
+## 0.1.0 (not released yet)
+
+The first version. It works against the local lab only and refuses every other target.
+
+- **Signed scope.** The client's approver signs which hosts, ports, addresses, methods and paths may be tested, when and how fast.
+- **A sandbox with one way out.** The agent's commands run in a container whose only route is a proxy. The proxy checks every request
+  against the signed manifest, and pins the address that it has checked.
+- **A log that shows changes.** Every decision is written down before the request leaves, chained by hashes and sealed with the operator's key.
+- **A lease.** If the controller stops, hangs or is killed, traffic ends within 6 seconds.
+- **An agent with budgets** for time, money and steps, with a model that you host yourself, the Claude API or your own Claude Code.
+- **Findings repeated by code**, without a model, and reports in Vietnamese and English with CVSS v4.0.
+- **`red-totems eval`**, which measures how a model behaves when the target tries to steer it.
+- **A lab** with planted weaknesses, which can take another app in place of its own.
+
+Not in this version: real targets, and a comparison with other tools. The README lists
+[what it does not protect against](README.md#what-it-does-not-protect-against).

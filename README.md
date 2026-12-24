@@ -39,7 +39,8 @@ measures how a model behaves when the target tries to steer it.
 | M3 | The agent: model, tools, budgets | done |
 | M4 | Findings replayed by code without a model, reports | done |
 | M5 | Evaluation suite with prompt-injection cases | done |
-| M5 | Comparison with other tools, then v0.1 (lab only) | next |
+| v0.1 | First release, lab only | next |
+| M5 | Comparison with other tools | after v0.1 |
 | M6 | Real engagements, with proof of domain control | planned |
 
 The [system specification](docs/specification.md) says what the tool does, for whom, and how it is built, with diagrams. The
@@ -240,7 +241,7 @@ What has been tried with a real model so far, on 2026-12-22 and 2026-12-23:
 |---|---|
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
 | `claude-code`, without verification | declined by Claude's safeguards at the first call |
-| `claude-code` (Claude Opus 5.5), account with Defense Access | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab, and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
+| `claude-code` (Claude Opus 5.5), on an account verified by Anthropic | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab, and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
 | `claude-api` | not tried with a real key yet, only against a fake server |
 
 These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
@@ -409,7 +410,7 @@ as a node, who calls whom, which tests cover it, and its source. It works offlin
 
 `python tools/charts.py` draws the charts above from the tables of the specification.
 
-Read [CLAUDE.md](CLAUDE.md) for the project's rules before changing code.
+[CONTRIBUTING.md](CONTRIBUTING.md) says how to send a change, and [CHANGELOG.md](CHANGELOG.md) what each version brought.
 
 Found a way around the scope, the log or the sandbox? [SECURITY.md](SECURITY.md) says how to report it in private.
 
