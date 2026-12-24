@@ -402,7 +402,8 @@ def test_a_path_that_reads_like_an_address_is_judged_as_both(setup, answers):
     with setup.proxy() as port:
         assert send(setup, port, "GET //x/payment/refund HTTP/1.1", "") == 403
         assert send(setup, port, "GET //x/y HTTP/1.1", "") == 200
-    assert setup.reasons == ["path_denied", "allowed"] and [request[1] for request in setup.good.requests] == ["//x/y"]
+    assert setup.reasons == ["path_denied", "allowed"]
+    assert [request[1] for request in setup.good.requests] == ["/x/y"]  # Python's own server joins the slashes at the start
 
 
 def test_control_without_that_check_the_hidden_request_arrives(setup, answers, monkeypatch):
