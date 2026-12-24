@@ -315,6 +315,21 @@ A traitor in the sandbox, first round: every command is written by someone who k
   acceptable-use policy and an operator guide.
 - **Done when:** a public target without the DNS record is refused, and an outside reviewer has read M1 and M2.
 
+### After M6. How it does outside the lab (a direction, nothing is built)
+The aim is a bug bounty on a platform such as HackerOne or Bugcrowd. The steps before it come first, because only they can say how good the agent is:
+1. Apps with planted weaknesses in the lab, with the answers known: how much is found, missed and false. This is M5's comparison.
+2. A site of the project owner on the internet, once M6 is done.
+3. A bug bounty program.
+
+A program says nothing about what was missed, since nobody knows what there is to find. It shows whether reports hold up, not how good the agent is.
+
+Open before step 3:
+- M6 asks for proof of domain control, and a hunter does not control the domain. The permission is the program's published scope and rules. How a
+  manifest can rest on them, and who signs, needs a design decision of its own. Until then D6 and M6 stay as they are, without an exception.
+- Only programs whose rules allow automated tools and AI, with their limits on pace, accounts and headers written into the manifest.
+- A person repeats each finding by hand and sends it in. The harness never reports to a program by itself.
+- The model must be one that may be used for this. Defense Access does not cover penetration testing.
+
 ## 7. Nguồn gốc code
 
 - Dự án được viết từ đầu. OpenHack (AGPL-3.0) từng được đọc để tham khảo trước khi bắt đầu; không chép code, prompt,
@@ -331,4 +346,5 @@ A traitor in the sandbox, first round: every command is written by someone who k
 | Tên dự án | `red-totems` | đã chốt 2026-12-22 |
 | Giấy phép | MIT, thay cho AGPL-3.0-only | đã chốt 2026-12-22 |
 | Tên chủ sở hữu | Tuan Anh Tran | trước khi chuyển repo sang public |
+| Tham gia bug bounty hay không, và chương trình nào | chưa, chỉ là hướng đi | sau M6 |
 | Model cho M3 | self-hosted (Ollama), Claude API và Claude Code của chính người dùng | đã chốt 2026-12-22 |
