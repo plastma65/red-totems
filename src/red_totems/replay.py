@@ -11,6 +11,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass
@@ -107,6 +108,9 @@ def load(folder: Path, manifest: Manifest, trust: signing.TrustStore) -> Source:
     return Source(folder.resolve().name, chain.head, tuple(found))
 
 
+PACKED = re.compile(r"(?i)\b(?:x-)?(?:gzip|compress|deflate|br|zstd)\b")
+
+
 def _utf8(value: str) -> str:
     """A header as most servers mean it. `http.client` reads each byte as one character."""
     try:
@@ -135,8 +139,8 @@ class Replay:
             for given, finding in findings:
                 try:
                     status, reason, detail, own = self._judge(box, log, answers, finding)
-                except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError):
-                    status, reason, detail, own = UNVERIFIED, "code_failed", "", ()  # the other findings must not be lost with it
+                except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError) as error:
+                    status, reason, detail, own = UNVERIFIED, "code_failed", type(error).__name__, ()  # the other findings must not be lost with it
                 self.counts[status] += 1
                 log.append("replay", "finding_replayed", number=finding.number, status=status, reason=reason)
                 self._show(f"{finding.number}. {status} ({reason}{': ' + detail if detail else ''}) {finding.title}")
@@ -230,7 +234,7 @@ class Replay:
             found = Answer(answer["status"], tuple((name, _utf8(value)) for name, value in answer["headers"]), body.decode(errors="replace"))
         except (ValueError, KeyError, TypeError) as error:
             raise Unclear("no_answer") from error
-        packed = {value.strip().lower() for name, value in found.headers if name.lower() == "content-encoding"} - {"", "identity"}
+        packed = body and any(name.lower() == "content-encoding" and PACKED.search(value) for name, value in found.headers)
         if found.status in NO_ANSWER or len(body) > MOST_BODY or packed:  # nothing here unpacks, so nothing would be found in it
             raise Unclear("no_answer")
         for name, value in found.headers:

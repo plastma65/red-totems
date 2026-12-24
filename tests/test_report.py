@@ -81,15 +81,25 @@ def test_no_secret_gets_into_a_report():
     *((asked, "Zk81hhQ2pLw0") for asked in (
         ask("/login", "POST", '{"user": "linh", "password": "Zk81hhQ2pLw0"}'), ask("/login", "POST", '{"Zk81hhQ2pLw0": 1}', Content_Type="application/json"),
         ask("/download?Zk81hhQ2pLw0"), ask("/download?a=1&Zk81hhQ2pLw0"), ask("/a", "POST", "Zk81hhQ2pLw0"), ask("/a?Zk81hhQ2pLw0=1"))),
-    *((ask("/a", "POST", f"{name}=correct-horse"), "correct-horse") for name in ("pw", "pswd", "userpass", "new_pwd")),
-], ids=["JSON that nobody declared", "a name in JSON", "the whole query", "a name without a value", "the whole body", "a name", "pw", "pswd", "userpass", "new_pwd"])
+    *((ask("/a", "POST", f"{name}=correct-horse"), "correct-horse") for name in ("pw", "pswd", "userpass", "new_pwd", "oldpass", "dbpass", "authcode")),
+], ids=["JSON that nobody declared", "a name in JSON", "the whole query", "a name without a value", "the whole body", "a name", "pw", "pswd", "userpass", "new_pwd", "oldpass", "dbpass", "authcode"])
 def test_a_secret_is_hidden_wherever_a_name_could_be(asked, secret):
     text = told([asked], f"With {secret} it works.")
     assert secret not in text and "With [hidden] it works." in text
 
 
 def test_ordinary_names_are_shown():
-    assert "address_line1=a&billingAddress2=b&sort_by_price=1" in told([ask("/a?address_line1=a&billingAddress2=b&sort_by_price=1")])
+    query = "address_line1=a&billingAddress2=b&sort_by_price=1&oauth2_redirect_uri=c&base64_image_data=d&address_line2_extra=e&bypass=yes"
+    assert query in told([ask(f"/a?{query}")])
+
+
+def test_an_ordinary_word_of_the_target_hides_nothing_else():
+    text = told([ask("/administrator/users?id=1")], "Shows the administrator an interactive page.", [body("role: administrator"), body('"status":"active"')])
+    assert "/administrator/users?id=1" in text and "Shows the administrator an interactive page." in text
+
+
+def test_an_ampersand_in_undeclared_json_ends_nothing():
+    assert "Sommer" not in told([ask("/login", "POST", '{"user": "a", "password": "Winter&Sommer99!"}')])
 
 
 def test_a_part_of_what_only_the_target_said_is_hidden():

@@ -112,7 +112,7 @@ class ClaudeCode:
                     elif kind == "assistant":
                         for block in event["message"]["content"]:
                             if block["type"].endswith("tool_use") and block.get("name") != ANSWER_TOOL:
-                                raise _unsafe(f"it used the tool {str(block.get('name'))[:100]}")
+                                raise _unsafe(f"it used the tool {str(block.get('name'))[:100]}", self._dearest)
                     elif kind == "result":
                         return self._reply(event, model or "")
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
@@ -152,8 +152,8 @@ def _find() -> tuple[str]:
     return (found,)
 
 
-def _unsafe(problem: str) -> ModelError:
-    return ModelError("claude_code_not_confined", f"Claude Code could act outside the sandbox: {problem}")
+def _unsafe(problem: str, usd: float = 0) -> ModelError:
+    return ModelError("claude_code_not_confined", f"Claude Code could act outside the sandbox: {problem}", usd=usd)
 
 
 def _check_tools(event: dict[str, Any]) -> None:

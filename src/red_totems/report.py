@@ -28,7 +28,7 @@ from red_totems.replay import FORMAT, MOST_SENT, RESULTS, ROUNDS
 
 HIDDEN = "[hidden]"
 LEAST_SECRET = 6  # shorter ones, such as the "x" in password=x, would blot out ordinary words
-SECRET_NAMES = frozenset(("pass", "passwd", "password", "passphrase", "pwd", "pw", "userpass", "loginpass", "newpass", "secret", "token", "key", "apikey", "session", "sessionid",
+SECRET_NAMES = frozenset(("pass", "passwd", "password", "passphrase", "pwd", "pw", "psw", "pword", "userpw", "authcode", "secret", "token", "key", "apikey", "session", "sessionid",
                           "sid", "auth", "authorization", "cookie", "otp", "pin", "credential", "credentials", "jwt", "csrf", "xsrf",
                           "signature", "sig", "passcode", "mk", "mapin", "maotp", "matma"))
 # These give a name away wherever they are in it, as in "accesstoken" or "mat_khau_moi". Vietnamese ones without marks.
@@ -152,7 +152,8 @@ def _secretive(word: str) -> bool:
 def _named_secret(name: str) -> bool:
     words = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", _plain(unquote_plus(name)))
     whole = "".join(words).lower()
-    return bool(SECRET_NAMES & {whole, *(word.lower() for word in words)}) or any(part in whole for part in SECRET_PARTS)
+    return bool(SECRET_NAMES & {whole, *(word.lower() for word in words)}) or any(part in whole for part in SECRET_PARTS) or (
+        whole.endswith("pass") and whole not in ("bypass", "compass", "trespass", "surpass", "encompass", "overpass", "underpass"))
 
 
 def _plain(text: str) -> str:
@@ -220,9 +221,10 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
         return shown if decoded == shown or layers and inside(decoded, layers - 1) == decoded else HIDDEN
 
     def named(name: str) -> str:
-        """A name can be a token as well. One that only ends with a number, as in address_line1, is an ordinary one."""
+        """A name can be a token as well. Words that end with a number, as in address_line2_extra, are ordinary ones."""
         plain = unquote_plus(name)
-        return keep_out(name) if _random(plain) and not re.fullmatch(r"[A-Za-z_-]+\d{1,3}", plain) else inside(name)
+        ordinary = re.fullmatch(r"[A-Za-z]+\d{0,3}(?:[_-]+[A-Za-z]+\d{0,3})*", plain)
+        return keep_out(name) if _random(plain) and not ordinary else inside(name)
 
     def header(name: str, value: str) -> str:
         if _named_secret(name):
@@ -255,7 +257,7 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
     address = f"{address.partition('://')[0]}://{host}{slash}{path(place)}"
     kind = next((value.lower() for name, value in ask.headers if name.lower() == "content-type"), "x-www-form-urlencoded")
     body = ask.body
-    if "x-www-form-urlencoded" in kind:
+    if "x-www-form-urlencoded" in kind and not body.lstrip().startswith(("{", "[", "<")):  # JSON is often sent without saying so
         body = form(body)
     else:
         try:
@@ -271,8 +273,9 @@ def _expectation(expect: Expect, said: str, secrets: set[str]) -> dict[str, str]
     """The value is shown only if the request held it. Otherwise it is something the target said, perhaps to nobody else."""
     value = expect.value
     if expect.part != "status" and value not in said:
-        # The agent may repeat only the telling part of it elsewhere, as in "the password is x".
-        secrets |= {value, *(value[start:end] for start, end in _within(value)), re.split("[:=]", value)[-1].strip("\"' ")}
+        # The agent may repeat only the telling part of it elsewhere, as in "the password is x". An ordinary word is none.
+        last = re.split("[:=]", value)[-1].strip("\"' ")
+        secrets |= {value, *(value[start:end] for start, end in _within(value)), *([last] if _secretive(last) else [])}
         value = HIDDEN
     return {"part": expect.part, "name": expect.name, "test": expect.test, "value": value}
 

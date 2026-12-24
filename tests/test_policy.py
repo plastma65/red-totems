@@ -3,6 +3,7 @@
 import dataclasses
 import re
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from urllib.parse import quote, unquote
 
@@ -159,6 +160,10 @@ DISGUISES = [
     # One server resolves the dots, and another one behind it decodes the rest.
     "/a%2fb/%2e%2e/payment/1", "/a%5cb/%2e%2e/payment/1", "/a%2fb/../pay%6dent/1", "/a%2fb/%252e%252e/payment/1", "/a;%2fb/../pay%6dent/1",
     "/a\\b/../payment/1", "/a;/..;/../payment/1", "/x/%252e%252e%2fa%2fb/%2e%2e/%2e%2e/payment/1",
+    # Read as an address with a host.
+    "//x/payment/1", "///x/payment/1", "/\\x/payment/1", "//x:80/pay%6dent/1", "/a/..//x/payment/1",
+    # Characters that only some servers take for a slash, or for "a/c".
+    "/a%ef%bc%8fb%2f../payment/1", "/a%ef%bc%8fb/%2e%2e%2fpayment/1", "/a%e2%84%80b%2f../payment/1", "/a\uff0fb/../payment/1",
 ]
 
 
@@ -234,9 +239,12 @@ SERVER = {
     "turn backslashes": lambda path: path.replace("\\", "/"),
     "drop parameters": lambda path: re.sub(";[^/]*", "", path),
     "cut": lambda path: re.split("[?#]", path)[0],
+    "take the start for a host": lambda path: re.sub(r"^//[^/?#]*", "", path) or "/",
+    "take the start for a host, like a browser": lambda path: re.sub(r"^[/\\]{2,}[^/\\?#]*", "", path) or "/",
+    "simplify characters": lambda path: unicodedata.normalize("NFKC", path),
     "trim": lambda path: re.sub(r"(?<=[^/. ])[. ]+(?=/|$)", "", path),
 }
-PIECES = ["/", "/", "/", "\\", "%2f", "%5c", "%252f", "..", "..", "%2e%2e", "%252e%252e", ".", "%2E", ";", ";a=b", "%3b", "#", "%23", "%3f", "a", "%20", "%61"]
+PIECES = ["\uff0f", "%ef%bc%8f", "%e2%84%80", "x", "/", "/", "/", "\\", "%2f", "%5c", "%252f", "..", "..", "%2e%2e", "%252e%252e", ".", "%2E", ";", ";a=b", "%3b", "#", "%23", "%3f", "a", "%20", "%61"]
 
 
 @settings(max_examples=4000, deadline=None)
@@ -248,6 +256,10 @@ def test_whatever_a_server_makes_of_a_path_a_denied_one_is_refused(pieces, end, 
         read = SERVER[step](read)
     if re.match("/+payment/1", read):
         assert reason(path=path) in (Reason.PATH_DENIED, Reason.PATH_UNCLEAR), (path, steps)
+
+
+def test_a_change_is_not_allowed_where_the_path_can_be_read_as_a_host():
+    assert reason(method="PUT", path="//api/notes/1") is Reason.STATE_CHANGE and reason(method="PUT", path="/api/notes/1") is Reason.ALLOWED
 
 
 def test_ordinary_paths_are_not_refused():

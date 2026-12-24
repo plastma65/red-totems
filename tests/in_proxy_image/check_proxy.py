@@ -398,6 +398,13 @@ def test_a_character_that_may_end_a_line_is_refused(setup, answers, head, body, 
     assert setup.reasons == [reason] and untouched(setup.good)
 
 
+def test_a_path_that_reads_like_an_address_is_judged_as_both(setup, answers):
+    with setup.proxy() as port:
+        assert send(setup, port, "GET //x/payment/refund HTTP/1.1", "") == 403
+        assert send(setup, port, "GET //x/y HTTP/1.1", "") == 200
+    assert setup.reasons == ["path_denied", "allowed"] and [request[1] for request in setup.good.requests] == ["//x/y"]
+
+
 def test_control_without_that_check_the_hidden_request_arrives(setup, answers, monkeypatch):
     monkeypatch.setattr(proxy, "CONTROL", re.compile(rb"(?!)"))
     with setup.proxy() as port:

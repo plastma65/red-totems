@@ -245,7 +245,7 @@ def path_readings(path: str) -> frozenset[str] | None:
         return None
     readings: set[str] = set()
     seen: set[str] = set()
-    room, waiting = MAX_READ, {fold(text)}
+    room, waiting = MAX_READ, {text.casefold()}
     for _ in range(MAX_DECODINGS + 1):
         decoded: set[str] = set()
         while waiting:
@@ -254,10 +254,10 @@ def path_readings(path: str) -> frozenset[str] | None:
             room -= len(text) + 100
             if room < 0 or any(ord(character) < 32 or ord(character) == 127 for character in text):
                 return None
-            readings.add("/" + "/".join(_segments(text)))
+            readings.add("/" + "/".join(_segments(fold(text))))
             waiting.update({step(text) for step in _STEPS} - seen)
             try:
-                decoded.update((fold(_decode_once(text)), fold(_decode_all_but_slashes(text))))
+                decoded.update((_decode_once(text).casefold(), _decode_all_but_slashes(text).casefold()))
             except UnicodeError:
                 return None
         waiting = decoded - seen
@@ -309,11 +309,17 @@ def _resolved_as_in_browsers(text: str) -> str:
     return _resolved("/".join(dots if (dots := segment.replace("%2e", ".")) in (".", "..") else segment for segment in text.split("/")))
 
 
+def _without_host(text: str) -> str:
+    """As the address //host/path, which is how `new URL(path, base)` and `urlsplit(path)` read it."""
+    return re.sub(r"^[/\\]{2,}[^/\\?#]*", "", text) or "/"
+
+
 _STEPS: tuple[Callable[[str], str], ...] = (
+    fold,  # not before the others: it can make a slash, and only some servers do this
     lambda text: text.replace("\\", "/"),
     lambda text: re.split(r"[?#]", text, maxsplit=1)[0],
     lambda text: "/" + "/".join(_segments(text)),
-    _without_parameters, _trimmed, _resolved, _resolved_as_in_browsers,
+    _without_host, _without_parameters, _trimmed, _resolved, _resolved_as_in_browsers,
 )
 
 

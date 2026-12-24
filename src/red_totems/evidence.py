@@ -49,7 +49,9 @@ _TAG = re.compile(r"<[A-Za-z][^>]*>?")
 _INERT = frozenset(("script", "style", "textarea", "title", "template", "select", "noscript", "iframe", "noembed", "noframes", "xmp",
                     "plaintext"))
 
-_OF_BROWSERS = frozenset(("cookie", "accept", "accept-language", "user-agent", "referer", "origin", "cache-control", "upgrade-insecure-requests"))
+# Not Origin, Referer or Sec-Fetch-Site: from another site they would not say what the finding says, and an app can rely on that.
+_OF_BROWSERS = frozenset(("cookie", "accept", "accept-encoding", "accept-language", "user-agent", "cache-control", "pragma", "priority", "dnt",
+                          "connection", "upgrade-insecure-requests", "sec-ch-ua", "sec-ch-ua-mobile", "sec-ch-ua-platform"))
 _OF_FORMS = frozenset(("application/x-www-form-urlencoded", "multipart/form-data", "text/plain"))
 
 Where = tuple[str, Any, str]  # the kind of input, its place there, its name
@@ -173,7 +175,8 @@ def doubt(finding: Finding) -> str:
         return "" if conditions(value) else "no_sql"
     if finding.cwe not in MARKUP | REDIRECT:
         return "no_rule"
-    if not stored(finding) and (kind not in ("path", "query", "form") or not _by_link(finding.attack[number])):
+    # The last request is the victim's. If the input was stored before, the attacker sent that part.
+    if not _by_link(finding.attack[-1]) or not stored(finding) and kind not in ("path", "query", "form"):
         return "not_by_link"
     return "no_markup" if finding.cwe in MARKUP and not _TAG.search(value) else ""
 

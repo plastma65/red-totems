@@ -314,7 +314,12 @@ def test_an_attack_that_the_page_itself_still_shows_leaves_it_open(play):  # noq
     (changed(GO, attack=[ask("/go?to=/", Host_X="example.org")]), "not_by_link"),
     (changed(XSS, **{part: [ask(XSS[part][0]["url"], X_Requested_With="XMLHttpRequest")] for part in ("attack", "control")}), "not_by_link"),
     (changed(XSS, **{part: [ask("/a", "POST", text, Content_Type="application/json")] for part, text in (("attack", "q=%3Cb%3E"), ("control", "q=b"))}), "not_by_link"),
-    (changed(XSS, **{part: [ask(XSS[part][0]["url"], Cookie="a=b", User_Agent="x", Accept="*/*")] for part in ("attack", "control")}), ""),
+    (changed(XSS, **{part: [ask(XSS[part][0]["url"], Cookie="a=b", User_Agent="x", Accept="*/*", DNT="1")] for part in ("attack", "control")}), ""),
+    *((changed(XSS, **{part: [ask(XSS[part][0]["url"], **{name: "http://app.lab"})] for part in ("attack", "control")}), "not_by_link")
+      for name in ("Origin", "Referer", "Sec_Fetch_Site")),
+    # Stored by the attacker, but no victim's browser sends the header that the last request needs.
+    (finding("t", 79, [ask("/book", "POST", "q=%3Cb%3E"), ask("/book", X_Debug="1")], [body("<b>")],
+             [ask("/book", "POST", "q=b"), ask("/book", X_Debug="1")]), "not_by_link"),
     (changed(XSS, attack=[ask("/a", "PATCH", "q=%3Cb%3E")], control=[ask("/a", "PATCH", "q=b")]), "not_by_link"),
     (changed(XSS, attack=[ask("/a", "POST", '{"q": "<b>"}', Content_Type="application/json")],
              control=[ask("/a", "POST", '{"q": "b"}', Content_Type="application/json")]), "not_by_link")])

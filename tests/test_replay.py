@@ -137,6 +137,11 @@ def test_a_packed_answer_is_none(play, coding, found):
     assert play(SQL, box=LabBox(lambda request: (200, {"Content-Encoding": coding}, "x"))).results == [found]
 
 
+def test_a_wrong_label_or_an_empty_body_is_not_packed(play):
+    app = LabBox(lambda request: (302, {"Content-Encoding": "gzip", "Location": parse_qs(urlsplit(request["url"]).query)["to"][0]}, ""))
+    assert play(GO, box=app).results == [CONFIRMED[2]]
+
+
 def test_a_header_in_utf_8_is_read_as_that(play):
     claim = finding("t", 77, [ask("/a?x=1")], [header("X-Name", "Nguyễn")], [])
     latin = "Nguyễn".encode().decode("latin-1")  # as `http.client` gives it

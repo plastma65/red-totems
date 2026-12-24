@@ -501,6 +501,8 @@ def test_claude_code_a_call_that_cannot_say_its_price_counts_as_much_as_the_dear
     program.says(INIT, answered()).ask(BRIEF, (), 10, 1)
     for lines in ((INIT,), (INIT, "not json")):
         assert failure(program.says(*lines)).usd == 0.03
+    used = {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "note"}]}}
+    assert failure(program.says(INIT, used)).usd == 0.03
 
 
 def test_claude_code_a_refusal_is_final(program):

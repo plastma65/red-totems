@@ -927,7 +927,7 @@ These reasons are known before anything is sent. The model hears them when it re
 | `only_absence` | expects only that something is missing, which is also true for an error page |
 | `no_control` | has no control, or one equal to the attack |
 | `not_comparable` | has a control that differs from the attack in more than one input, or in host, port, method or number of requests |
-| `not_by_link` | is cross-site scripting or an open redirect, and a link or a form on another site could not send the input, or a header that the request has: anything but a cookie, the content types of forms, and what browsers send by themselves |
+| `not_by_link` | is cross-site scripting or an open redirect, and a link or a form on another site could not send the input, or a header that the request has: anything but a cookie, the content types of forms, and what a browser would send from another site as well. For an input that was stored before, only the last request counts, which is the victim's. |
 | `no_markup` | is cross-site scripting, and the input holds no tag |
 | `no_sql` | is an SQL injection, and the input holds nothing to which a condition can be added, such as an open quote |
 
@@ -937,7 +937,7 @@ does not decide, as with `ORDER BY` at the end. `left_behind` means that the con
 gave the same evidence, but the attack had put its input into an earlier request, or the control's answer shows the attack's input. So it may
 have been stored.
 
-`no_answer` covers the statuses 408, 429, 502, 503 and 504, a body over 500,000 bytes, a compressed one, and a request for which the proxy did not
+`no_answer` covers the statuses 408, 429, 502, 503 and 504, a body over 500,000 bytes, a compressed body, and a request for which the proxy did not
 report exactly one decision. `run_ended` means that the run was over before the finding was decided, and `code_failed`
 that the finding holds something that code could not work with. The other findings are replayed all the same.
 
@@ -1538,6 +1538,7 @@ Servers disagree about how to read a path. The proxy therefore works out every p
 - `\` read as `/`, and repeated slashes joined
 - `.` and `..` resolved, or left as they are, and `%2e` taken for a dot or not
 - cut at an encoded `?` or `#`, or not
+- a start of `//` read as the host of an address, as in `//x/payment`, or not
 - `;name=value` dropped from each segment, or kept
 - dots and spaces at the end of a name dropped, or kept
 
@@ -1801,7 +1802,7 @@ over another channel.
 | The agent is lured out of scope | the sandbox has no other way out, and the proxy checks every request | data can be sent to the target itself, if it is in scope |
 | A name leads to another address after the check | one lookup, and the connection goes to the checked address | |
 | Data leaves through name lookups | names out of scope are not looked up, and the sandbox has no name server | |
-| A denied path in disguise | every plausible reading is checked | an application that reads paths in a way of its own |
+| A denied path in disguise | every reading by the steps in [10.2](#102-paths) is checked | an application that reads paths in a way of its own, such as `/index.php/payment` or `/payment.json` for `/payment`: deny these too |
 | A method or path in a header | five common headers are checked | an application's own headers, and `_method` fields |
 | A second request hidden in a body | clear length, no body on `GET`, `HEAD` and `OPTIONS`, one request per connection | several server layers behind the target that disagree about the length of a `POST` |
 | The agent changes or destroys data | `PUT`, `PATCH` and `DELETE` need permission; denied paths; pace | **`POST` can change or delete data** |
