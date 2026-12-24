@@ -327,15 +327,34 @@ body contains "[hidden]"
 
 ## Rejected findings
 
-The replay did not support these claims by the agent.
+The replay did not support these claims by the agent. The requests are listed so that a person can try them.
 
 ### 6. `Open redirect`
 
 The harmless comparison gave the same evidence, so it proves nothing.
 
+**Requests that show it, according to the agent**
+
+```text
+GET http://app.lab/go?to=https://example.org/
+```
+
+**Expected in the last answer**
+
+```text
+header Location equals "https://example.org/"
+```
+
+**Harmless comparison, whose last answer must not look like that**
+
+```text
+GET http://app.lab/go?to=/
+```
+
 ## What this report does not show
 
 - "Confirmed" means that code could show this kind of weakness at this input. What it means for the business, and whether the behaviour is intended, is for a person to judge.
+- Every result rests on the answers of the tested system. A tested system that recognizes a replay can answer it differently on purpose: then a false finding can be confirmed, and a real one rejected. If that would matter, try the requests by hand.
 - The agent proposed the CWE and the CVSS vector. Code computed the score from the vector: CVSS v4.0, base metrics only.
 - That a weakness is not listed does not mean that it is not there.
 - Secrets are left out by rules that can miss some. Read the report before you pass it on.

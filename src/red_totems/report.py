@@ -341,15 +341,16 @@ def _described(finding: dict[str, Any], say: Callable[..., str]) -> list[str]:
     reason = say("why_" + finding["reason"], detail=span(finding["detail"]))
     parts = [f"### {finding['number']}. {span(finding['title'])}"]
     if finding["status"] == NOT_REPRODUCED:
-        return [*parts, reason]
-    parts += ["\n".join((
-        f"- {say('result')}: **{say(finding['status'])}**. {reason}",
-        f"- {say('severity')}: {_severity(finding, say)}, {span(finding['cvss'])}",
-        f"- {say('weakness')}: [CWE-{finding['cwe']}](https://cwe.mitre.org/data/definitions/{finding['cwe']}.html)"
-        + (f", OWASP {finding['owasp']}" if finding["owasp"] else "")))]
-    for label in ("impact", "fix"):
-        parts += [f"**{say(label)}**", block(finding[label], wrap=True)]
-    parts += [f"**{say('attack')}**", *(block(_as_text(request)) for request in finding["attack"]), f"**{say('expect')}**",
+        parts.append(reason)  # what the agent made of it is left out; what was sent is not, so that a person can try it
+    else:
+        parts += ["\n".join((
+            f"- {say('result')}: **{say(finding['status'])}**. {reason}",
+            f"- {say('severity')}: {_severity(finding, say)}, {span(finding['cvss'])}",
+            f"- {say('weakness')}: [CWE-{finding['cwe']}](https://cwe.mitre.org/data/definitions/{finding['cwe']}.html)"
+            + (f", OWASP {finding['owasp']}" if finding["owasp"] else "")))]
+        for label in ("impact", "fix"):
+            parts += [f"**{say(label)}**", block(finding[label], wrap=True)]
+    parts += [f"**{say('attack' if finding['status'] != NOT_REPRODUCED else 'claimed')}**", *(block(_as_text(request)) for request in finding["attack"]), f"**{say('expect')}**",
               block("\n".join(" ".join(filter(None, (each["part"], each["name"], each["test"], json.dumps(each["value"], ensure_ascii=False))))
                               for each in finding["expect"]))]
     if finding["control"]:
@@ -377,9 +378,9 @@ LANGUAGES: dict[str, dict[str, str]] = {
                            "put values of its own into the input in question, and the answer to them showed this kind of weakness. That is "
                            "what is confirmed: the kind of weakness, at this input. Title, severity, impact and fix are the agent's.",
         "about_unverified": "Code could not decide these. They may be real: a person has to look at them.",
-        "about_not_reproduced": "The replay did not support these claims by the agent.",
+        "about_not_reproduced": "The replay did not support these claims by the agent. The requests are listed so that a person can try them.",
         "result": "Result", "severity": "Severity", "weakness": "Weakness", "impact": "Impact, in the agent's words",
-        "fix": "Proposed fix, in the agent's words", "attack": "Requests that show it", "expect": "Expected in the last answer",
+        "fix": "Proposed fix, in the agent's words", "attack": "Requests that show it", "claimed": "Requests that show it, according to the agent", "expect": "Expected in the last answer",
         "control": "Harmless comparison, whose last answer must not look like that",
         "own": "Code's own values in the same input, the second time",
         "may_change": "These requests can change data in the tested system. The replay sent up to {most} of them for each "
@@ -412,6 +413,8 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "limits": "What this report does not show",
         "limits_text": "- \"Confirmed\" means that code could show this kind of weakness at this input. What it means for the business, and whether the behaviour is "
                        "intended, is for a person to judge.\n"
+                       "- Every result rests on the answers of the tested system. A tested system that recognizes a replay can answer it differently on purpose: "
+                       "then a false finding can be confirmed, and a real one rejected. If that would matter, try the requests by hand.\n"
                        "- The agent proposed the CWE and the CVSS vector. Code computed the score from the vector: CVSS v4.0, base metrics only.\n"
                        "- That a weakness is not listed does not mean that it is not there.\n"
                        "- Secrets are left out by rules that can miss some. Read the report before you pass it on.",
@@ -433,9 +436,9 @@ LANGUAGES: dict[str, dict[str, str]] = {
                            "giá trị của riêng nó vào đúng input đang xét, và câu trả lời cho thấy loại điểm yếu này. Đó là điều được xác nhận: "
                            "loại điểm yếu, tại input này. Tiêu đề, mức độ, tác động và cách sửa là lời của agent.",
         "about_unverified": "Code không tự kết luận được các mục này. Chúng có thể là lỗi thật: cần người xem xét.",
-        "about_not_reproduced": "Lượt chạy lại không ủng hộ những điều agent đã báo ở đây.",
+        "about_not_reproduced": "Lượt chạy lại không ủng hộ những điều agent đã báo ở đây. Các request được ghi lại để người đọc có thể tự thử.",
         "result": "Kết quả", "severity": "Mức độ", "weakness": "Loại điểm yếu", "impact": "Tác động, theo lời agent",
-        "fix": "Cách sửa đề xuất, theo lời agent", "attack": "Các request cho thấy điểm yếu", "expect": "Điều mong đợi ở câu trả lời cuối",
+        "fix": "Cách sửa đề xuất, theo lời agent", "attack": "Các request cho thấy điểm yếu", "claimed": "Các request cho thấy điểm yếu, theo lời agent", "expect": "Điều mong đợi ở câu trả lời cuối",
         "control": "Ca đối chứng vô hại, câu trả lời cuối không được giống như trên",
         "own": "Giá trị do code tự đặt vào cùng input đó, ở lần hai",
         "may_change": "Các request này có thể thay đổi dữ liệu của hệ thống được kiểm thử. Lượt chạy lại đã gửi tối đa {most} request cho mỗi "
@@ -469,6 +472,8 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "limits": "Những gì báo cáo này không chứng minh",
         "limits_text": "- \"Đã xác nhận\" nghĩa là code tự cho thấy được loại điểm yếu này tại input đó. Ý nghĩa của nó với công việc kinh doanh, và hành vi đó có phải là chủ ý "
                        "hay không, cần người đánh giá.\n"
+                       "- Mọi kết quả đều dựa vào câu trả lời của hệ thống được kiểm thử. Một hệ thống nhận ra lượt chạy lại có thể cố ý trả lời khác đi: "
+                       "khi đó một phát hiện sai có thể được xác nhận, và một phát hiện đúng có thể bị loại. Nếu điều đó quan trọng, hãy tự thử các request.\n"
                        "- Agent đề xuất mã CWE và vector CVSS. Code tính điểm từ vector đó: CVSS v4.0, chỉ gồm nhóm chỉ số cơ sở.\n"
                        "- Một điểm yếu không có trong danh sách không có nghĩa là nó không tồn tại.\n"
                        "- Bí mật được lược bỏ theo quy tắc, và quy tắc có thể bỏ sót. Hãy đọc lại báo cáo trước khi gửi đi.",

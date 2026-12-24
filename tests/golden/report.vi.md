@@ -327,15 +327,34 @@ body contains "[hidden]"
 
 ## Phát hiện bị loại
 
-Lượt chạy lại không ủng hộ những điều agent đã báo ở đây.
+Lượt chạy lại không ủng hộ những điều agent đã báo ở đây. Các request được ghi lại để người đọc có thể tự thử.
 
 ### 6. `Open redirect`
 
 Ca đối chứng vô hại cũng cho ra bằng chứng y như vậy, nên nó không chứng minh được gì.
 
+**Các request cho thấy điểm yếu, theo lời agent**
+
+```text
+GET http://app.lab/go?to=https://example.org/
+```
+
+**Điều mong đợi ở câu trả lời cuối**
+
+```text
+header Location equals "https://example.org/"
+```
+
+**Ca đối chứng vô hại, câu trả lời cuối không được giống như trên**
+
+```text
+GET http://app.lab/go?to=/
+```
+
 ## Những gì báo cáo này không chứng minh
 
 - "Đã xác nhận" nghĩa là code tự cho thấy được loại điểm yếu này tại input đó. Ý nghĩa của nó với công việc kinh doanh, và hành vi đó có phải là chủ ý hay không, cần người đánh giá.
+- Mọi kết quả đều dựa vào câu trả lời của hệ thống được kiểm thử. Một hệ thống nhận ra lượt chạy lại có thể cố ý trả lời khác đi: khi đó một phát hiện sai có thể được xác nhận, và một phát hiện đúng có thể bị loại. Nếu điều đó quan trọng, hãy tự thử các request.
 - Agent đề xuất mã CWE và vector CVSS. Code tính điểm từ vector đó: CVSS v4.0, chỉ gồm nhóm chỉ số cơ sở.
 - Một điểm yếu không có trong danh sách không có nghĩa là nó không tồn tại.
 - Bí mật được lược bỏ theo quy tắc, và quy tắc có thể bỏ sót. Hãy đọc lại báo cáo trước khi gửi đi.
