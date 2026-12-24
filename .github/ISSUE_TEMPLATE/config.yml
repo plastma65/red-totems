@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: A way around the scope, the log or the sandbox
+    url: https://github.com/plastma65/red-totems/security/advisories/new
+    about: Please report it in private, not as an issue. SECURITY.md says what counts.

@@ -1,0 +1,18 @@
+name: An idea
+description: Something red-totems could do, or do better.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Not planned, whatever the use: a way to turn a safeguard off, denial of service, malware, lateral movement, or avoiding detection. The README lists these under "Not goals".
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?

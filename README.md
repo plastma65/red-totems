@@ -407,6 +407,8 @@ as a node, who calls whom, which tests cover it, and its source. It works offlin
 
 Read [CLAUDE.md](CLAUDE.md) for the project's rules before changing code.
 
+Found a way around the scope, the log or the sandbox? [SECURITY.md](SECURITY.md) says how to report it in private.
+
 ## The name
 
 A totem stands guard and is there for the moment something goes wrong. Red is for red team. The logo was drawn for this
