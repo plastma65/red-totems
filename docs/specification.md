@@ -1891,9 +1891,23 @@ after the other. The proxy tests can run at the same time as any of them.
 
 [The requirements](#7-requirements) name the tests that show them.
 
-### 13.2 Results for commit `dfb63ca`, 2026-12-23
+### 13.2 Results
 
-Measured on Windows 11 with Docker Desktop.
+For commit `9e9cc74`, 2026-12-25, on Windows 11 with Docker Desktop. The proxy's set ran on that commit; the other sets with Docker ran on `d3bb339`,
+which differs only in one test of the proxy.
+
+| Set | Result |
+|---|---|
+| Unit | 1,558 passed, 1 skipped (Linux file permissions), in about a minute in four parallel parts |
+| Proxy, with the real mitmproxy | 177 checks passed in its image, 82 seconds |
+| Load on the proxy | 7 passed, in 2 and a half minutes |
+| Foreign app in the lab | 7 passed, in 1 and a half minutes |
+| End to end | 24 passed, in 6 and a half minutes |
+| Traitor in the sandbox | 20 passed, in 6 and a half minutes |
+| Traitor as the target | 20 passed, in 7 and a half minutes |
+| Eval | 4 passed, in about 22 minutes |
+
+For commit `dfb63ca`, 2026-12-23, on the same machine:
 
 | Set | Result |
 |---|---|

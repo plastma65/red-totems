@@ -419,7 +419,7 @@ python -m pytest -m "not docker"
 python -m pytest -m docker
 ```
 
-The first set needs no network and no Docker. The second one touches only the lab and takes about 25 minutes, most of them for the
+The first set needs no network and no Docker. The second one touches only the lab and takes about 50 minutes, almost half of them for the
 eval; leave that out with `--ignore tests/test_evaluate_docker.py`. It replaces a
 lab that is running and stops every other run on the machine.
 

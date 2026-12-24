@@ -24,7 +24,7 @@ pip install -e ".[test]"
 python -m pytest -m "not docker"
 ```
 
-If you changed the proxy, the sandbox, the lab or a run, also run `python -m pytest -m docker`. It touches only the lab, takes about 25
+If you changed the proxy, the sandbox, the lab or a run, also run `python -m pytest -m docker`. It touches only the lab, takes about 50
 minutes, and stops other runs on the machine. Never test against a system that you have no permission for.
 
 By sending a change you agree that it is published under the [MIT licence](LICENSE).
