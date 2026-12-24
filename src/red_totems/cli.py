@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
-"""The `red-totems` command. Exit codes: 0 fine, 1 refused or stopped, 2 wrong usage, 3 an intact log that was never sealed."""
+"""The `red-totems` command. Exit codes: 0 fine, 1 refused or stopped, 2 wrong usage, 3 an intact log that was never sealed,
+130 interrupted at a question."""
 
 from __future__ import annotations
 
@@ -124,11 +125,14 @@ def trust_remove(options: argparse.Namespace) -> int:
 
 
 def audit_verify(options: argparse.Namespace) -> int:
-    chain = audit.read_chain(options.run)
+    chain, entries = audit.read(options.run)
     if options.head and options.head != chain.head:
         raise Refused("audit_broken", f"the final hash is {chain.head}, not the one given")
     signer = signing.verify_seal(options.run, chain, trust_store())
     print(f"{chain.entries} entries, final hash {chain.head}")
+    if entries[0]["event"] == "run_started":  # another run's log would be intact as well, so say whose this is
+        said = entries[0]["data"]
+        print(_printable(f"engagement {said.get('engagement')}, started {entries[0]['ts']}, operator {said.get('operator')}".encode()))
     if signer:
         print(f"intact, sealed by {signer.name}, {signer.id}")
     elif options.head:

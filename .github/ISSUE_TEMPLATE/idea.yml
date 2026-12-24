@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Not planned, whatever the use: a way to turn a safeguard off, denial of service, malware, lateral movement, or avoiding detection. The README lists these under "Not goals".
+        Not planned, whatever the use: a way to turn a safeguard off, denial of service, malware, lateral movement, or avoiding detection. The README has more under "Not goals".
   - type: textarea
     id: problem
     attributes:

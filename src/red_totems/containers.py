@@ -35,6 +35,7 @@ FOREIGN = ("--cap-drop", "ALL", *(part for right in ("CHOWN", "DAC_OVERRIDE", "F
            "--sysctl", "net.ipv4.ip_forward=0", "--sysctl", "net.ipv6.conf.all.forwarding=0")
 # No route out, and no address on the Docker host that a container could reach.
 CLOSED = ("--internal", "-o", "com.docker.network.bridge.gateway_mode_ipv4=isolated")
+ONLY_IPV4 = "--ipv6=false"  # Docker can be set to give every new network IPv6 as well, and `CLOSED` says nothing about that
 
 # Docker Desktop on Windows cannot read a bind mount whose folder lies deeper than this below the drive: opening a file in it
 # fails in the container, whatever the path's length. Measured with 15 to 18 levels and Docker 29.8.2.

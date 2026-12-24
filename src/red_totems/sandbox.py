@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from red_totems import labnet
-from red_totems.containers import APART, CLOSED, LABEL, LOCKED_DOWN, docker, image, mount, remove
+from red_totems.containers import APART, CLOSED, LABEL, LOCKED_DOWN, ONLY_IPV4, docker, image, mount, remove
 from red_totems.errors import Refused
 from red_totems.intake import BUFFERS
 from red_totems.lab import NETWORK
@@ -66,7 +66,7 @@ class Box:
         """Returns once the proxy lets traffic through. `on_event` has to store the event or raise. `on_end` hears why it
         cannot go on, if the proxy or the sandbox ends; the end of the run brings that about as well."""
         self._on_end = on_end
-        docker("network", "create", *CLOSED, *self._labels, self.name)
+        docker("network", "create", *CLOSED, ONLY_IPV4, *self._labels, self.name)
         address = self._start_proxy(on_event, on_end)
         proxy = f"http://{address}:{PROXY_PORT}"
         environment = {name: proxy for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}

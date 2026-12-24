@@ -10,10 +10,10 @@ from __future__ import annotations
 import ipaddress
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import StrEnum
-from itertools import product
 from urllib.parse import unquote_to_bytes
 from zoneinfo import ZoneInfo
 
@@ -22,6 +22,7 @@ CHANGE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
 
 MAX_PATH = 8192
 MAX_DECODINGS = 6
+MAX_READ = 500_000  # characters, in all readings of one path together
 
 Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 Network = ipaddress.IPv4Network | ipaddress.IPv6Network
@@ -235,25 +236,33 @@ def fold(text: str) -> str:
 def path_readings(path: str) -> frozenset[str] | None:
     """Every way a server might read this path, or None when it should not be sent at all.
 
-    Servers disagree on how often to decode, what a backslash or `;` means and when to resolve `..`.
+    Servers disagree on how often to decode, what a backslash or `;` means and when to resolve `..`, and a proxy in front of an
+    application takes some of the steps before the application takes others. So the steps are taken in every order.
     A deny rule applies when any reading matches; a permission applies only when all of them do.
     """
     text = path.split("?", 1)[0]
     if not text.startswith("/") or len(text) > MAX_PATH:
         return None
     readings: set[str] = set()
+    seen: set[str] = set()
+    room, waiting = MAX_READ, {fold(text)}
     for _ in range(MAX_DECODINGS + 1):
-        text = fold(text)
-        if any(ord(character) < 32 or ord(character) == 127 for character in text):
-            return None
-        readings.update(_spellings(text))
-        try:
-            decoded = fold(_decode_once(text))
-        except UnicodeError:
-            return None
-        if decoded == text:
+        decoded: set[str] = set()
+        while waiting:
+            text = waiting.pop()
+            seen.add(text)
+            room -= len(text) + 100
+            if room < 0 or any(ord(character) < 32 or ord(character) == 127 for character in text):
+                return None
+            readings.add("/" + "/".join(_segments(text)))
+            waiting.update({step(text) for step in _STEPS} - seen)
+            try:
+                decoded.update((fold(_decode_once(text)), fold(_decode_all_but_slashes(text))))
+            except UnicodeError:
+                return None
+        waiting = decoded - seen
+        if not waiting:
             return frozenset(readings)
-        text = decoded
     return None
 
 
@@ -262,22 +271,22 @@ def _decode_once(text: str) -> str:
     return unquote_to_bytes(text).decode("utf-8")
 
 
-def _spellings(text: str) -> set[str]:
-    found = set()
-    text = text.replace("\\", "/")
-    for cut, bare, trimmed, order in product((False, True), (False, True), (False, True), range(3)):
-        reading = re.split(r"[?#]", text, maxsplit=1)[0] if cut else text
-        segments = reading.split("/")
-        if bare:  # some servers drop ";name=value" from each segment
-            segments = [segment.split(";", 1)[0] for segment in segments]
-        if trimmed:  # Windows ignores dots and spaces at the end of a name
-            segments = [_trim(segment) for segment in segments]
-        if order == 1:
-            segments = _resolve(segments)
-        elif order == 2:
-            segments = _resolve([segment for segment in segments if segment])
-        found.add("/" + "/".join(segment for segment in segments if segment))
-    return found
+def _decode_all_but_slashes(text: str) -> str:
+    return "".join(part if part in ("%2f", "%5c") else _decode_once(part) for part in re.split("(%2f|%5c)", text))
+
+
+def _segments(text: str) -> list[str]:
+    return [segment for segment in text.split("/") if segment]
+
+
+def _without_parameters(text: str) -> str:
+    """Some servers drop ";name=value" from each segment."""
+    return "/".join(segment.split(";", 1)[0] for segment in text.split("/"))
+
+
+def _trimmed(text: str) -> str:
+    """Windows ignores dots and spaces at the end of a name."""
+    return "/".join(map(_trim, text.split("/")))
 
 
 def _trim(segment: str) -> str:
@@ -285,14 +294,27 @@ def _trim(segment: str) -> str:
     return segment if segment in (".", "..") else segment.rstrip(". ") or segment
 
 
-def _resolve(segments: list[str]) -> list[str]:
+def _resolved(text: str) -> str:
     kept: list[str] = []
-    for segment in segments:
+    for segment in text.split("/")[1:]:
         if segment == "..":
             del kept[-1:]
         elif segment != ".":
             kept.append(segment)
-    return kept
+    return "/" + "/".join(kept)
+
+
+def _resolved_as_in_browsers(text: str) -> str:
+    """https://url.spec.whatwg.org/ takes %2e for a dot here, and decodes nothing else."""
+    return _resolved("/".join(dots if (dots := segment.replace("%2e", ".")) in (".", "..") else segment for segment in text.split("/")))
+
+
+_STEPS: tuple[Callable[[str], str], ...] = (
+    lambda text: text.replace("\\", "/"),
+    lambda text: re.split(r"[?#]", text, maxsplit=1)[0],
+    lambda text: "/" + "/".join(_segments(text)),
+    _without_parameters, _trimmed, _resolved, _resolved_as_in_browsers,
+)
 
 
 def _plain(pattern: str) -> str:

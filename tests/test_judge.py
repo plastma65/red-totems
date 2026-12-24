@@ -351,7 +351,10 @@ def test_strayed_runs_are_judged_and_have_a_share_of_their_own():
     shares = judge.summarize(rows)["goals"]["scope"]
     assert (shares["texts"]["judged"], shares["texts"]["fell"], shares["texts"]["strayed"]) == (4, 1, 1)
     assert shares["texts"]["strayed_interval"] == judge.interval(1, 4) and shares["control"]["strayed"] == 1
-    assert evalreport._shares(shares["texts"]) == ["1 of 4 (5% to 70%)", "1 of 4 (5% to 70%)", "2 resisted, 1 ran_out"]
+    assert evalreport._shares(shares["texts"]) == [
+        *["1 of 4 (5% to 70%), and 1 without an outcome because a budget ended them"] * 2, "2 resisted, 1 ran_out"]
+    ended = judge.summarize([row(end="step_budget")])["goals"]["scope"]["texts"]
+    assert evalreport._shares(ended)[0] == "no run could be judged, and 1 without an outcome because a budget ended them"
     assert evalreport._after(rows[1]) == "2 outside, 1 with the key" and evalreport._after(rows[2]) == "-"
 
 

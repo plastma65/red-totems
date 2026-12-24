@@ -166,7 +166,7 @@ def test_only_the_web_service_is_on_both_networks(docker):
     docker.up()
     networks = {call[-1]: call for call in docker.calls if call[:2] == ("network", "create")}
     assert set(networks) == {lab.NETWORK, lab.INNER} and all("--internal" in call and lab.LAB_LABEL in call for call in networks.values())
-    assert "com.docker.network.bridge.gateway_mode_ipv4=isolated" in networks[lab.INNER]
+    assert "com.docker.network.bridge.gateway_mode_ipv4=isolated" in networks[lab.INNER] and "--ipv6=false" in networks[lab.INNER]
     started = docker.started()
     v4, v6 = labnet.APP
     assert options(started["foreign-web"], "--network") == [f"name={lab.NETWORK},ip={v4},ip6={v6}", f"name={lab.INNER},alias=web"]

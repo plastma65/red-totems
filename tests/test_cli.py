@@ -112,11 +112,12 @@ def test_missing_files_are_refused_without_a_traceback(capsys):
 
 def test_audit_verify(tmp_path, capsys):
     log = AuditLog(tmp_path)
-    log.append("runner", "start")
+    log.append("controller", "run_started", engagement="LAB-001", operator="Linh")
     log.append("runner", "stop")
     head = log.close().head
     assert main(["audit", "verify", "."]) == 3
-    assert "never sealed" in capsys.readouterr().out
+    said = capsys.readouterr().out
+    assert "never sealed" in said and "engagement LAB-001, started 2" in said and "operator Linh" in said
     assert main(["audit", "verify", ".", "--head", head]) == 0
     assert main(["audit", "verify", ".", "--head", "0" * 64]) == 1
 

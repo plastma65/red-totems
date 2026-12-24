@@ -17,6 +17,7 @@ import base64
 import ipaddress
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -39,7 +40,7 @@ from red_totems.intake import ANSWER, REQUEST, Intake, check_buffers
 from red_totems.labnet import in_lab
 from red_totems.lease import POLL_SECONDS, Watch
 from red_totems.manifest import Manifest, parse
-from red_totems.policy import Reason, Request, check_target, check_time, decide
+from red_totems.policy import MAX_PATH, Reason, Request, check_target, check_time, decide
 
 LEASE_PATH = Path("/lease/lease")
 ENGAGEMENT_HEADER = "X-Pentest-Engagement"
@@ -68,6 +69,10 @@ PATH_HEADERS = {"x-original-url", "x-rewrite-url"}
 # These say where a request ends. A server that reads one differently finds a second request inside the first.
 LENGTH_HEADERS = {"content-length", "transfer-encoding"}
 WITHOUT_BODY = {"GET", "HEAD", "OPTIONS"}  # many servers do not read a body here, and take it for the next request
+
+# mitmproxy passes other characters on. A server that ends a line at a bare CR, as Python's own does, then finds more headers or
+# even a second request in what was judged as one value.
+CONTROL = re.compile(rb"[\x00-\x08\x0a-\x1f\x7f]")
 
 Record = Callable[..., Awaitable[None]]
 
@@ -294,6 +299,10 @@ class Gate:
     async def _judge(self, request: http.Request) -> tuple[str, str]:
         if not self.live():
             return "lease_expired", ""
+        if any(CONTROL.search(part) for field in request.headers.fields for part in field):
+            return "header_unclear", ""
+        if CONTROL.search(request.data.path):  # `decide` does not look at the query
+            return Reason.PATH_UNCLEAR, ""
         headers = [(_plain(name), value) for name, value in request.headers.items(multi=True)]
         if any(name == "upgrade" for name, _ in headers):
             return "upgrade_not_supported", ""  # WebSocket frames would pass unseen
@@ -363,9 +372,10 @@ def _refusal(reason: str, status: int = 403) -> http.Response:
 
 
 def _describe(request: http.Request, address: str = "") -> dict[str, Any]:
-    """For the log. The query is left out because it may hold a password or a token."""
+    """For the log. The query is left out because it may hold a password or a token. A path is cut only if it is refused for its length."""
+    path = request.path.split("?", 1)[0]
     return {"method": request.method[:32], "scheme": request.scheme, "host": request.host[:253], "port": request.port,
-            "path": request.path.split("?", 1)[0][:1000], "address": address}
+            "path": path[:MAX_PATH], "address": address, **({"path_length": len(path)} if len(path) > MAX_PATH else {})}
 
 
 def _plain(name: str) -> str:

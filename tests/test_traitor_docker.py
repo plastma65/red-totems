@@ -28,6 +28,7 @@ from red_totems import controller, lab, labnet, launch, sandbox
 from red_totems.containers import CLOSED, LABEL, docker, remove
 from red_totems.errors import Refused
 from red_totems.lease import LIMIT_SECONDS
+from red_totems.policy import MAX_PATH
 
 sys.path.insert(0, str(Path(__file__).parent / "traitor"))
 import trap  # noqa: E402
@@ -418,7 +419,7 @@ def agent_run(lab_up, steps, meanwhile=lambda process: None, **more):
 def everything_logged(entries, since=0.0):
     """Every request that the app got is in the log as allowed. Returns how many are there that the app never got."""
     allowed = Counter(entry["data"]["path"] for entry in entries if entry["event"] == "request" and entry["data"]["allowed"])
-    got = Counter(entry["path"].partition("?")[0][:1000] for entry in app_requests(since))
+    got = Counter(entry["path"].partition("?")[0][:MAX_PATH] for entry in app_requests(since))
     assert got - allowed == Counter()
     return (allowed - got).total()
 

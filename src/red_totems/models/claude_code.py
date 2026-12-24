@@ -116,9 +116,10 @@ class ClaudeCode:
                     elif kind == "result":
                         return self._reply(event, model or "")
                 except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as error:
-                    raise ModelError("model_failed", "Claude Code said something unexpected", again=True) from error
+                    raise ModelError("model_failed", "Claude Code said something unexpected", again=True, usd=self._dearest) from error
         process.wait()
-        raise ModelError("model_failed", "Claude Code ended without an answer.", again=True)
+        # It cannot say any more what that cost. The dearest call so far is the best guess.
+        raise ModelError("model_failed", "Claude Code ended without an answer.", again=True, usd=self._dearest)
 
     def _reply(self, event: dict[str, Any], model: str) -> Reply:
         usd = float(event.get("total_cost_usd") or 0)

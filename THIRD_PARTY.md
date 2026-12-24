@@ -15,7 +15,12 @@ Installed as dependencies, not copied into this repository. Licences read from e
 | sniffio | MIT OR Apache-2.0 | needed by anthropic |
 | typing-extensions | PSF-2.0 | needed by anthropic |
 | pytest | MIT | tests only |
+| pluggy, iniconfig | MIT | needed by pytest |
+| packaging | Apache-2.0 OR BSD-2-Clause | needed by pytest |
+| Pygments, colorama (on Windows) | BSD-2-Clause, BSD-3-Clause | needed by pytest |
 | hypothesis | MPL-2.0 | tests only |
+| sortedcontainers | Apache-2.0 | needed by hypothesis |
+| hatchling | MIT | builds the package; not installed with it |
 
 The Claude Code backend starts a program that the user installed. It is Anthropic's, under their own terms, and is neither
 included nor installed by `red-totems`. The same goes for Ollama and its models.

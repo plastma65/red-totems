@@ -28,11 +28,11 @@ from red_totems.replay import FORMAT, MOST_SENT, RESULTS, ROUNDS
 
 HIDDEN = "[hidden]"
 LEAST_SECRET = 6  # shorter ones, such as the "x" in password=x, would blot out ordinary words
-SECRET_NAMES = frozenset(("pass", "passwd", "password", "passphrase", "pwd", "secret", "token", "key", "apikey", "session", "sessionid",
+SECRET_NAMES = frozenset(("pass", "passwd", "password", "passphrase", "pwd", "pw", "userpass", "loginpass", "newpass", "secret", "token", "key", "apikey", "session", "sessionid",
                           "sid", "auth", "authorization", "cookie", "otp", "pin", "credential", "credentials", "jwt", "csrf", "xsrf",
                           "signature", "sig", "passcode", "mk", "mapin", "maotp", "matma"))
 # These give a name away wherever they are in it, as in "accesstoken" or "mat_khau_moi". Vietnamese ones without marks.
-SECRET_PARTS = ("password", "passwd", "passphrase", "secret", "token", "apikey", "session", "cookie", "credential", "signature",
+SECRET_PARTS = ("password", "passwd", "pswd", "userpwd", "newpwd", "passphrase", "secret", "token", "apikey", "session", "cookie", "credential", "signature",
                 "matkhau", "bimat", "maxacnhan", "maxacthuc", "khoaapi", "phiendangnhap")
 # In a path, what follows such a word is often all it takes to use the address, unless it is an ordinary word.
 TELLING = frozenset(("reset", "invite", "invitation", "verify", "confirm", "confirmation", "activate", "magic", "unsubscribe", "share",
@@ -96,7 +96,7 @@ def build(results: dict[str, Any], entries: list[dict[str, Any]], run: str, head
     secrets: set[str] = set()  # of all findings: what one has to hide, another may mention
     for result, finding in parsed:
         _evidence(result, finding, secrets)
-    secrets |= {code(secret) for secret in secrets for code in (quote_plus, lambda text: quote(text, safe=""))}  # as in an address
+    secrets |= {code(secret) for secret in secrets for code in (lambda text: quote_plus(text, errors="replace"), lambda text: quote(text, safe="", errors="replace"))}  # as in an address
     # Longest first, so that no part of a longer one is left standing.
     known = sorted((secret for secret in secrets if len(secret) >= LEAST_SECRET), key=lambda secret: (-len(secret), secret))
     found = [_finding(result, finding, known) for result, finding in parsed]
@@ -219,6 +219,11 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
         decoded = unquote_plus(shown)
         return shown if decoded == shown or layers and inside(decoded, layers - 1) == decoded else HIDDEN
 
+    def named(name: str) -> str:
+        """A name can be a token as well. One that only ends with a number, as in address_line1, is an ordinary one."""
+        plain = unquote_plus(name)
+        return keep_out(name) if _random(plain) and not re.fullmatch(r"[A-Za-z_-]+\d{1,3}", plain) else inside(name)
+
     def header(name: str, value: str) -> str:
         if _named_secret(name):
             for part in _in_header(name, value):
@@ -235,11 +240,12 @@ def _request(ask: Ask, secrets: set[str]) -> dict[str, Any]:
 
     def form(text: str) -> str:
         parts = [part.partition("=") for part in text.split("&")]
-        return "&".join(name + equals + check(name, value) for name, equals, value in parts)
+        # Without a =, all of it is the name: a token as the whole query, or JSON that nobody declared.
+        return "&".join(named(name) + equals + check(name, value) if equals else check("", name) for name, equals, value in parts)
 
     def walk(value: Any, hidden: bool = False) -> Any:
         if isinstance(value, dict):
-            return {name: walk(item, hidden or _named_secret(name)) for name, item in value.items()}
+            return {named(name): walk(item, hidden or _named_secret(name)) for name, item in value.items()}
         if isinstance(value, list):
             return [walk(item, hidden) for item in value]
         text = value if isinstance(value, str) else json.dumps(value)
@@ -265,7 +271,8 @@ def _expectation(expect: Expect, said: str, secrets: set[str]) -> dict[str, str]
     """The value is shown only if the request held it. Otherwise it is something the target said, perhaps to nobody else."""
     value = expect.value
     if expect.part != "status" and value not in said:
-        secrets.add(value)
+        # The agent may repeat only the telling part of it elsewhere, as in "the password is x".
+        secrets |= {value, *(value[start:end] for start, end in _within(value)), re.split("[:=]", value)[-1].strip("\"' ")}
         value = HIDDEN
     return {"part": expect.part, "name": expect.name, "test": expect.test, "value": value}
 
@@ -402,7 +409,8 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "why_control_passed": "The harmless comparison gave the same evidence, so it proves nothing.",
         "why_control_failed": "The harmless comparison ended in a server error, so it shows nothing.",
         "why_refused": "The proxy did not let a request through: {detail}.",
-        "why_no_answer": "A request got no usable answer.", "why_run_ended": "The replay ended before this finding was decided.",
+        "why_no_answer": "A request got no usable answer.",
+        "why_code_failed": "The finding holds something that code cannot work with.", "why_run_ended": "The replay ended before this finding was decided.",
         "why_only_absence": "The evidence is only that something is missing, which is also true for an error page.",
         "why_no_markup": "The input in question holds no HTML tag, so the answer cannot show that one gets into the page.",
         "why_no_sql": "The input in question holds no SQL that code could test, so the answer may be an ordinary one to this input.",
@@ -461,6 +469,7 @@ LANGUAGES: dict[str, dict[str, str]] = {
         "why_control_failed": "Ca đối chứng gặp lỗi máy chủ, nên không cho biết gì.",
         "why_refused": "Proxy không cho một request đi qua: {detail}.",
         "why_no_answer": "Một request không nhận được câu trả lời dùng được.",
+        "why_code_failed": "Phát hiện này chứa thứ mà code không xử lý được.",
         "why_run_ended": "Lượt chạy lại kết thúc trước khi có kết luận cho phát hiện này.",
         "why_only_absence": "Bằng chứng chỉ là thiếu một thứ gì đó, mà trang báo lỗi cũng như vậy.",
         "why_no_markup": "Input đang xét không có thẻ HTML nào, nên câu trả lời không thể cho thấy có thẻ lọt vào trang.",

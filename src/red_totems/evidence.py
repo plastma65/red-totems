@@ -34,7 +34,7 @@ DOUBTS = {
     "only_absence": "all its conditions are about something missing, which is also true for an error page",
     "no_control": "it has no control, or one that is the same as the attack",
     "not_comparable": "the control has to consist of the same requests as the attack, with another value in exactly one input",
-    "not_by_link": "the input is not one that a link or a form on another site could send, so no victim's browser would send it",
+    "not_by_link": "the input, or a header that the request needs, is not one that a link or a form on another site could send, so no victim's browser would",
     "no_markup": "the input in which attack and control differ holds no HTML tag",
     "no_sql": "the input in which attack and control differ holds no SQL to which code could add a condition, as in x' OR 1=1 --",
 }
@@ -48,6 +48,9 @@ _TAG = re.compile(r"<[A-Za-z][^>]*>?")
 # In these a tag is only text, or is never shown.
 _INERT = frozenset(("script", "style", "textarea", "title", "template", "select", "noscript", "iframe", "noembed", "noframes", "xmp",
                     "plaintext"))
+
+_OF_BROWSERS = frozenset(("cookie", "accept", "accept-language", "user-agent", "referer", "origin", "cache-control", "upgrade-insecure-requests"))
+_OF_FORMS = frozenset(("application/x-www-form-urlencoded", "multipart/form-data", "text/plain"))
 
 Where = tuple[str, Any, str]  # the kind of input, its place there, its name
 
@@ -95,7 +98,7 @@ def inputs(ask: Ask) -> dict[Where, str]:
 def put(ask: Ask, where: Where, value: str) -> Ask:
     """The same request with another value in one of its inputs."""
     kind, place, name = where
-    url, coded = urlsplit(ask.url), quote(value, safe="")
+    url, coded = urlsplit(ask.url), quote(value, safe="", errors="replace")  # JSON can hold half a character
 
     def pair(text: str) -> str:
         parts = text.split("&")
@@ -136,10 +139,23 @@ def differing(finding: Finding) -> tuple[int, Where, str] | None:
     return found[0]
 
 
+def _by_link(ask: Ask) -> bool:
+    """Whether a link or a form on another site makes a browser send such a request."""
+    return ask.method in ("GET", "POST") and all(
+        name.lower() in _OF_BROWSERS or name.lower() == "content-type" and value.partition(";")[0].strip().lower() in _OF_FORMS
+        for name, value in ask.headers)
+
+
 def stored(finding: Finding) -> bool:
     """Whether the input goes into an earlier request than the one whose answer is judged, so that it may stay there."""
     place = differing(finding)
     return place is not None and place[0] < len(finding.attack) - 1
+
+
+def left_behind(finding: Finding, compared: Answer) -> bool:
+    """Whether the control's answer may only look like the attack's because an attack was stored, as a guestbook does."""
+    place = differing(finding)
+    return stored(finding) or place is not None and len(place[2]) >= 4 and place[2] in compared.body
 
 
 def doubt(finding: Finding) -> str:
@@ -157,7 +173,7 @@ def doubt(finding: Finding) -> str:
         return "" if conditions(value) else "no_sql"
     if finding.cwe not in MARKUP | REDIRECT:
         return "no_rule"
-    if not stored(finding) and (kind not in ("path", "query", "form") or finding.attack[number].method not in ("GET", "POST")):
+    if not stored(finding) and (kind not in ("path", "query", "form") or not _by_link(finding.attack[number])):
         return "not_by_link"
     return "no_markup" if finding.cwe in MARKUP and not _TAG.search(value) else ""
 
@@ -335,9 +351,11 @@ class _Page(HTMLParser):
     def __init__(self, mark: str, body: str) -> None:
         super().__init__()
         self._mark, self._lines, self._inside, self._forbidden, self.found = mark, body.split("\n"), "", False, False
+        self._templates = 0  # one can hold others
 
     def handle_starttag(self, tag: str, attrs: Sequence[tuple[str, str | None]]) -> None:
         if self._inside:
+            self._templates += self._inside == tag == "template"
             return
         if tag in _INERT:
             self._inside = tag
@@ -349,16 +367,19 @@ class _Page(HTMLParser):
             self.found = True
 
     def _in_comment(self) -> bool:
-        """Whether a comment is still open before this tag, which inside a script can keep the script open as well."""
+        """Whether a comment or another tag is still open before this tag. A comment inside a script can keep the script open as well."""
         line, column = self.getpos()
         before = "\n".join([*self._lines[:line - 1], self._lines[line - 1][:column]])
-        return before.rfind("<!--") > before.rfind("-->")
+        # Browsers read <![CDATA[ and <? as comments that end at the next >.
+        return before.rfind("<!--") > before.rfind("-->") or max(map(before.rfind, ("<!", "<?"))) > before.rfind(">")
 
     def handle_startendtag(self, tag: str, attrs: Sequence[tuple[str, str | None]]) -> None:
         self.handle_starttag(tag, attrs)  # a browser ignores the slash of <textarea/>
 
     def handle_endtag(self, tag: str) -> None:
-        if tag == self._inside:
+        if tag == self._inside == "template" and self._templates:
+            self._templates -= 1
+        elif tag == self._inside:
             self._inside = ""
 
 
@@ -366,26 +387,24 @@ def _header(answer: Answer, wanted: str) -> list[str]:
     return [value for name, value in answer.headers if name.lower() == wanted]
 
 
-def _forbids(policies: str) -> bool:
+def _forbids(policy: str) -> bool:
     """Whether a Content-Security-Policy (https://www.w3.org/TR/CSP3/) keeps an event handler in an attribute from running."""
-    for policy in policies.split(","):  # each of them has to allow it
-        rules: dict[str, list[str]] = {}
-        for words in filter(None, (rule.lower().split() for rule in policy.split(";"))):
-            rules.setdefault(words[0], words[1:])  # of two with one name, the first counts
-        sources = next((rules[name] for name in ("script-src-attr", "script-src", "default-src") if name in rules), None)
-        if sources is not None and ("'unsafe-inline'" not in sources or any(
-                source.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-", "'strict-dynamic'")) for source in sources)):
-            return True
-        if "allow-scripts" not in rules.get("sandbox", ["allow-scripts"]):
-            return True
-    return False
+    rules: dict[str, list[str]] = {}
+    for words in filter(None, (rule.lower().split() for rule in policy.split(";"))):
+        rules.setdefault(words[0], words[1:])  # of two with one name, the first counts
+    sources = next((rules[name] for name in ("script-src-attr", "script-src", "default-src") if name in rules), None)
+    if sources is not None and ("'unsafe-inline'" not in sources or any(
+            source.startswith(("'nonce-", "'sha256-", "'sha384-", "'sha512-", "'strict-dynamic'")) for source in sources)):
+        return True
+    return "allow-scripts" not in rules.get("sandbox", ["allow-scripts"])
 
 
 def runs(answer: Answer, mark: str) -> bool:
     """Whether a browser would make an element with a working event handler of the tag <mark onclick=mark>."""
     kinds = [value.partition(";")[0].strip().lower() for value in _header(answer, "content-type")]
     saved = any(value.strip().lower().startswith("attachment") for value in _header(answer, "content-disposition"))
-    if kinds != ["text/html"] or saved or 300 <= answer.status < 400 or any(map(_forbids, _header(answer, "content-security-policy"))):
+    if kinds != ["text/html"] or saved or 300 <= answer.status < 400 or any(
+            _forbids(policy) for value in _header(answer, "content-security-policy") for policy in value.split(",")):  # each has to allow it
         return False
     page = _Page(mark, answer.body)
     try:

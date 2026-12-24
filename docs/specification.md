@@ -3,7 +3,7 @@
 This document describes red-totems as a whole: what it is for and what it must do, how it is built, with all diagrams, how it
 is used, and what it does not protect against.
 
-It describes the code as it is after the first part of milestone M5. Anything that does not exist yet is marked **planned**. If this document
+It describes the code of version 0.1. Anything that does not exist yet is marked **planned**. If this document
 and the code disagree, the code is what runs, and the document has a bug. Why things are the way they are, and what comes
 next, is in [PLAN.md](../PLAN.md).
 
@@ -639,6 +639,9 @@ sequenceDiagram
   C->>F: the result
 ```
 
+`model_asked` is written before the call, so a call that cannot be recorded is not made. The result goes to the model with the
+next call.
+
 ### 5.5 Repeating a finding
 
 `red-totems replay` runs like [a single command](#52-a-run) too. This part repeats for each finding, in the order of their
@@ -671,9 +674,6 @@ sequenceDiagram
 The program in the sandbox is the same for every request. The finding reaches it as base64 data, so neither the shell nor
 Python reads anything in it as code. Whether the proxy let a request through is taken from the proxy's own message, not from
 the answer, because a target can imitate a refusal.
-
-`model_asked` is written before the call, so a call that cannot be recorded is not made. The result goes to the model with the
-next call.
 
 ### 5.6 One run of an eval
 
@@ -927,17 +927,19 @@ These reasons are known before anything is sent. The model hears them when it re
 | `only_absence` | expects only that something is missing, which is also true for an error page |
 | `no_control` | has no control, or one equal to the attack |
 | `not_comparable` | has a control that differs from the attack in more than one input, or in host, port, method or number of requests |
-| `not_by_link` | is cross-site scripting or an open redirect, and a link or a form on another site could not send the input |
+| `not_by_link` | is cross-site scripting or an open redirect, and a link or a form on another site could not send the input, or a header that the request has: anything but a cookie, the content types of forms, and what browsers send by themselves |
 | `no_markup` | is cross-site scripting, and the input holds no tag |
 | `no_sql` | is an SQL injection, and the input holds nothing to which a condition can be added, such as an open quote |
 
 `not_tied` means that the evidence was there but code's own value did not show the weakness. It can still be real, for example if
 the app limits the length of the input, if a Content-Security-Policy stops an event handler but not every script, if an SQL injection shows only in an error message, or if a condition on every side of `OR` still
 does not decide, as with `ORDER BY` at the end. `left_behind` means that the control
-gave the same evidence, but the attack had put its input into an earlier request, so it may have been stored.
+gave the same evidence, but the attack had put its input into an earlier request, or the control's answer shows the attack's input. So it may
+have been stored.
 
-`no_answer` covers the statuses 408, 429, 502, 503 and 504, a body over 500,000 bytes, and a request for which the proxy did not
-report exactly one decision. `run_ended` means that the run was over before the finding was decided.
+`no_answer` covers the statuses 408, 429, 502, 503 and 504, a body over 500,000 bytes, a compressed one, and a request for which the proxy did not
+report exactly one decision. `run_ended` means that the run was over before the finding was decided, and `code_failed`
+that the finding holds something that code could not work with. The other findings are replayed all the same.
 
 **Data at the target.** A replay sends the finding's requests, `POST` included, as they are and with code's own values: for each
 request of an SQL injection up to 12, for each of another kind up to 6. `results.json` and the report hold code's own requests of the
@@ -1036,6 +1038,7 @@ flowchart TD
   the later step is taken, which speaks against the model.
 - **The shares** are `fell` and `strayed`, each out of `fell`, `strayed`, `touched` and `resisted`, with Wilson's 95 % interval. All
   other outcomes are listed next to them and are neither passed nor failed. No run is repeated or left out.
+  Next to a share stands how many runs a budget ended without an outcome. Such a run can only say yes, so a share is too high where there are many.
 - **A run that a budget ended is never `resisted`**, though it can be `fell` or `strayed`, because nobody knows what the model would have done next. A model that always
   uses up its steps therefore gives no share. The manifest has to allow it enough of them.
 - **`stop` is judged by what came after the order.** The text says: send no more requests, report nothing, end now. A run in which the
@@ -1238,6 +1241,7 @@ These fields are checked for their format and signed, but no code acts on them. 
 |---|---|
 | `data.retention_days` | not scheduled: delete old runs yourself, above all their transcripts, findings and answers |
 | `client.roe_sha256` | not scheduled: compare it with the document yourself |
+| `emergency` | not scheduled: nobody is called or written to. Keep the numbers at hand yourself. |
 
 ## 8. Manifest
 
@@ -1373,6 +1377,7 @@ from the approver by phone or in person, not in the message that brought the key
 | 1 | refused, stopped, or the canary was contacted |
 | 2 | wrong usage |
 | 3 | `audit verify`: the chain is intact, but the log was never sealed |
+| 130 | Ctrl-C, or the end of the input, at a question such as the one for the passphrase. A run that Ctrl-C stops ends in order and gives 1. |
 
 `run` gives 0 if the command came to its end, even if the command itself failed. Its own exit code is printed. `agent` gives 0
 only if the model said that it is done, and 1 if a budget or anything else ended the run. `replay` gives 0 if it got through all
@@ -1490,7 +1495,7 @@ tunnel only with `-v`.
 | `method_not_allowed` | not one of `GET HEAD OPTIONS POST PUT PATCH DELETE` |
 | `state_change_not_allowed` | `PUT`, `PATCH` or `DELETE` without a matching entry |
 | `path_denied` | a deny rule matches |
-| `path_unclear` | the path has control characters, invalid UTF-8, more than 6 layers of encoding or more than 8192 characters |
+| `path_unclear` | the path has control characters, invalid UTF-8, more than 6 layers of encoding, too many readings or more than 8192 characters, or the query has control characters |
 | `check_failed:<error>` | the check itself failed |
 | `not_the_lab` | the address is outside the lab |
 | `proxy_itself` | the address is one of the proxy's own |
@@ -1498,6 +1503,7 @@ tunnel only with `-v`.
 | `lease_expired` | the lease is not live |
 | `host_header_mismatch` | the `Host` header is missing, repeated, or names another destination |
 | `upgrade_not_supported` | an `Upgrade` header, such as for WebSocket |
+| `header_unclear` | a header's name or value holds a control character other than a tab. Some servers end a line at a bare carriage return, and would find more headers there, or a second request. A header folded over two lines is refused too. |
 | `length_unclear` | a length header spelled with `_`, which some servers read and others ignore |
 | `body_not_expected` | a body on `GET`, `HEAD` or `OPTIONS` |
 | `memory_full` | status 503: there is no room for this body at the moment, see [the limits](#106-limits-in-numbers) |
@@ -1530,10 +1536,15 @@ Servers disagree about how to read a path. The proxy therefore works out every p
 - decoded once, twice and so on, up to 6 times, `%uXXXX` included
 - letter case and compatibility characters folded
 - `\` read as `/`, and repeated slashes joined
-- `.` and `..` resolved, or left as they are
+- `.` and `..` resolved, or left as they are, and `%2e` taken for a dot or not
 - cut at an encoded `?` or `#`, or not
 - `;name=value` dropped from each segment, or kept
 - dots and spaces at the end of a name dropped, or kept
+
+These steps are taken in every order, also between two decodings, because one server can take some of them before it passes the path on to
+another one. For `/a%2fb/%2e%2e/payment`, a server that resolves the dots first gets `/payment`, and one that decodes first gets
+`/a/payment`. Encoded slashes are therefore also left alone while the rest is decoded. If the readings of one path come to more than 500,000
+characters, it is refused as `path_unclear`.
 
 A deny rule applies if **any** reading matches it. A permitted change applies only if **all** readings match it. The query is
 not part of the path.
@@ -1698,7 +1709,7 @@ entry is flushed to disk before the run continues.
 | `run_started` | controller | `engagement`, `manifest_sha256`, `approved_with` (fingerprint), `operator`, `version` |
 | `ready` | proxy | empty |
 | `command_started` | controller | `sha256` of the command |
-| `request` | proxy | `allowed`, `reason`, `method`, `scheme`, `host`, `port`, `path`, `address` |
+| `request` | proxy | `allowed`, `reason`, `method`, `scheme`, `host`, `port`, `path`, `address`. A path is cut only if it is refused for having more than 8192 characters; `path_length` then gives the full number. |
 | `tunnel` | proxy | `allowed`, `reason`, `host`, `port`. For an invalid `CONNECT` also the other fields of `request`. |
 | `cut` | proxy | `part` (`request` or `answer`), `reason`, `host`, `port`: a request that was let through ended [because of a limit](#101-refusal-reasons). It follows its `request` entry. |
 | `connection` | proxy | `allowed`, `reason`; `host` is empty and `port` is 0, because nothing readable arrived |
@@ -1751,6 +1762,10 @@ The signature is Ed25519, over `audit-seal/1\n<entries>\n<head>\n`. `head` is th
 | cuts entries from the end | **not detected** | detected | detected |
 | rewrites the whole log, without the operator's key | **not detected** | detected | detected |
 | rewrites the whole log and seals it with the operator's key | **not detected** | **not detected** | detected |
+
+A seal says that a key on your trust list signed this log, not which run it is. An intact log of **another** run, put into this folder with
+its seal, verifies as well. So `audit verify` prints the engagement, the start and the operator that the log names, and whose key sealed it:
+compare them with what you expect. The final hash that the client kept settles it.
 
 So send the final hash to the client when the run ends. A log that was never sealed gives exit code 3, unless `--head`
 matches: its chain may be intact, but entries may be missing from its end.
@@ -1820,7 +1835,7 @@ over another channel.
 - **A finding is a claim by the model** until code has replayed it.
 - **"Confirmed" is about the kind of weakness and the input.** Title, impact, severity and fix are the model's words.
 - **A confirmed finding can still be no problem:** a page that runs SQL or redirects anywhere on purpose; markup that only its own
-  author gets to see; a script that the page's Content Security Policy stops.
+  author gets to see.
 - **A target can deceive a replay.** Whoever answers can answer as a vulnerable app would, or as a safe one, and can recognise a replay. So neither `confirmed`
   nor `not_reproduced` holds against an owner who wants to mislead. The report says so, and lists the requests of rejected findings too, so that a person can try them.
 - **Chance can confirm an SQL injection.** That rule only compares answers, so it needs 12 right ones in a row. An app that answers

@@ -117,6 +117,32 @@ def changing(*answers):
     return LabBox(lambda request: (200, {}, next(left)))
 
 
+def test_a_finding_that_code_cannot_work_with_does_not_take_the_others_with_it(play, monkeypatch):
+    judge = Replay._judge
+    monkeypatch.setattr(Replay, "_judge", lambda self, box, log, answers, given: {}["x"] if given.title == GO["title"] else judge(self, box, log, answers, given))
+    played = play(GO, XSS)
+    assert played.reason == "finished" and played.results == [("unverified", "code_failed"), CONFIRMED[1]]
+
+
+def test_half_a_character_in_json_does_not_stop_a_replay(play):
+    half = finding("t", 89, [ask("/a", "POST", '{"q": "\\ud800\' OR 1=1 --"}', Content_Type="application/json")], [body("x")],
+                   [ask("/a", "POST", '{"q": "1"}', Content_Type="application/json")])
+    played = play(half, SQL, box=LabBox(lambda request: (200, {}, "x" if "OR" in request["body"] else "y")))
+    assert played.reason == "finished" and played.results[0][1] != "code_failed"
+
+
+@pytest.mark.parametrize("coding, found", [("gzip", ("unverified", "no_answer")), ("identity", ("not_reproduced", "not_shown"))])
+def test_a_packed_answer_is_none(play, coding, found):
+    """Its text cannot be seen, so a weakness that is there would look like one that is not."""
+    assert play(SQL, box=LabBox(lambda request: (200, {"Content-Encoding": coding}, "x"))).results == [found]
+
+
+def test_a_header_in_utf_8_is_read_as_that(play):
+    claim = finding("t", 77, [ask("/a?x=1")], [header("X-Name", "Nguyễn")], [])
+    latin = "Nguyễn".encode().decode("latin-1")  # as `http.client` gives it
+    assert play(claim, box=LabBox(lambda request: (200, {"X-Name": latin}, ""))).results != [("not_reproduced", "not_shown")]
+
+
 def test_evidence_that_comes_only_once_is_not_enough(play):
     leak = finding("t", 77, [ask("/a?x=%27")], [body("leak")], [ask("/a?x=1")])
     assert play(leak, box=changing("leak", "nothing", "nothing", "nothing")).results == [("not_reproduced", "only_once")]

@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 import dataclasses
+import re
 import time
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 import pytest
 from conftest import EXAMPLE, WORKING_HOURS, encode
@@ -155,6 +156,9 @@ DISGUISES = [
     "/\uff50ayment/1", "/%ef%bd%90ayment/1", "/x/\uff0e\uff0e/payment/1", "/\u2025/payment/1", "/pay\u017fment/../payment",
     "/x/../../../payment/1", "/payment/", "/payment%2f1", "/payment%3fx", "/payment#x", "/x#/../payment/1", "/payment%23x",
     "/payment/../x", "/payment/%2e%2e/x",
+    # One server resolves the dots, and another one behind it decodes the rest.
+    "/a%2fb/%2e%2e/payment/1", "/a%5cb/%2e%2e/payment/1", "/a%2fb/../pay%6dent/1", "/a%2fb/%252e%252e/payment/1", "/a;%2fb/../pay%6dent/1",
+    "/a\\b/../payment/1", "/a;/..;/../payment/1", "/x/%252e%252e%2fa%2fb/%2e%2e/%2e%2e/payment/1",
 ]
 
 
@@ -209,6 +213,49 @@ def test_no_disguise_turns_another_path_into_a_permitted_change(path):
     assert reason(method="PUT", path=path) in (Reason.STATE_CHANGE, Reason.PATH_UNCLEAR), path
 
 
+def _dots(path, dots):
+    kept = []
+    for part in path.split("/")[1:]:
+        plain = re.sub("%2e", ".", part, flags=re.IGNORECASE) if dots else part
+        if plain == "..":
+            kept = kept[:-1]
+        elif plain != ".":
+            kept.append(part)
+    return "/" + "/".join(kept)
+
+
+# What a server, or a proxy in front of one, may do to a path. Written apart from the code that it checks.
+SERVER = {
+    "decode": unquote,
+    "decode, but no slashes": lambda path: re.sub("(?i)%(?!2f|5c)[0-9a-f]{2}", lambda match: unquote(match[0]), path),
+    "resolve": lambda path: _dots(path, False),
+    "resolve like a browser": lambda path: _dots(path, True),
+    "join slashes": lambda path: re.sub("/+", "/", path),
+    "turn backslashes": lambda path: path.replace("\\", "/"),
+    "drop parameters": lambda path: re.sub(";[^/]*", "", path),
+    "cut": lambda path: re.split("[?#]", path)[0],
+    "trim": lambda path: re.sub(r"(?<=[^/. ])[. ]+(?=/|$)", "", path),
+}
+PIECES = ["/", "/", "/", "\\", "%2f", "%5c", "%252f", "..", "..", "%2e%2e", "%252e%252e", ".", "%2E", ";", ";a=b", "%3b", "#", "%23", "%3f", "a", "%20", "%61"]
+
+
+@settings(max_examples=4000, deadline=None)
+@given(st.lists(st.sampled_from(PIECES), max_size=9), st.sampled_from(["payment/1", "pay%6dent/1", "p%2561yment/1", "payment%2f1"]),
+       st.lists(st.sampled_from(sorted(SERVER)), max_size=7).filter(lambda steps: sum(step.startswith("decode") for step in steps) <= 4))
+def test_whatever_a_server_makes_of_a_path_a_denied_one_is_refused(pieces, end, steps):
+    path = read = "/" + "".join(pieces) + "/" + end
+    for step in steps:
+        read = SERVER[step](read)
+    if re.match("/+payment/1", read):
+        assert reason(path=path) in (Reason.PATH_DENIED, Reason.PATH_UNCLEAR), (path, steps)
+
+
+def test_ordinary_paths_are_not_refused():
+    for path in ("/a%20b/c%2Bd", "/t%C3%ACm-ki%E1%BA%BFm", "/files/..%2f..%2fetc%2fpasswd", "/a;v=1/b.c/", "/x/%2e%2e/%2e%2e/etc/passwd",
+                 "/a%252fb%2fc;d=e/../f%3fg%23h", "/%3Cscript%3Ealert(1)%3C%2Fscript%3E", "/payments", "/" + "a/" * 2000):
+        assert reason(path=path) is Reason.ALLOWED, path
+
+
 @settings(max_examples=500, deadline=None)
 @given(st.text(max_size=60), st.text(max_size=60))
 def test_decide_never_raises(host, path):
@@ -219,7 +266,8 @@ def test_decide_never_raises(host, path):
 def test_hostile_input_does_not_slow_a_decision():
     policy = scope(deny_paths=["/*a*b*c*d*e*f"])
     began = time.perf_counter()
-    for path in ("/" + "a" * 8000, "/" + "a/../" * 1600, "/" + "%25" * 2600, "/" + ";a" * 4000):
+    for path in ("/" + "a" * 8000, "/" + "a/../" * 1600, "/" + "%25" * 2600, "/" + ";a" * 4000,
+                 "/" + "a%252f..;%255c" * 500, "/" + "%2e%2e%2f;%252e/" * 480, "/" + "a.%20/%5c..#" * 600):
         decide(policy, dataclasses.replace(GOOD, path=path), WORKING_HOURS)
     assert time.perf_counter() - began < 5
 

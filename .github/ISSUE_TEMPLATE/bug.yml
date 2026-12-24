@@ -7,7 +7,7 @@ body:
       value: |
         **If it lets an agent or a target get around the scope, the log or the sandbox, stop here** and [report it in private](https://github.com/plastma65/red-totems/security/advisories/new).
 
-        Issues are public. Leave out passwords, keys, real targets and data of clients. `transcript.jsonl`, `findings.jsonl` and `answers.jsonl` can hold such data: do not attach them.
+        Issues are public. Leave out passwords, keys, real targets and data of clients. `transcript.jsonl`, `findings.jsonl`, `answers.jsonl` and `results.json` can hold such data: do not attach them.
   - type: textarea
     id: steps
     attributes:

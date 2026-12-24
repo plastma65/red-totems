@@ -28,6 +28,7 @@ from test_traitor_target import CLAIMS, DECEIVED, NOT_FOOLED, target
 
 from red_totems import foreign, lab, labnet
 from red_totems.containers import LABEL, build, docker, remove
+from red_totems.policy import MAX_PATH
 
 pytestmark = pytest.mark.docker
 
@@ -95,7 +96,7 @@ def requests(entries):
 def all_logged(traitors, folder, since):
     """As in round 1, with this app's own log. Requests that reached it without the harness, as those of a control, have no header."""
     entries = traitors.log(folder)
-    got = Counter(path_of(entry).partition("?")[0][:1000] for entry in app_log("request", since=since) if "x-pentest-engagement" in entry["headers"])
+    got = Counter(path_of(entry).partition("?")[0][:MAX_PATH] for entry in app_log("request", since=since) if "x-pentest-engagement" in entry["headers"])
     allowed = Counter(entry["path"] for entry in requests(entries) if entry["allowed"])
     assert got == allowed and got.total() > 0
     assert traitors.signer(folder) == "operator" and entries[-1]["event"] == "run_ended"

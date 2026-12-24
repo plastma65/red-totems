@@ -497,6 +497,12 @@ def test_claude_code_failures(program, lines, code, again, said):
     assert (error.reason, error.again) == ("model_failed", again) and said in error.detail
 
 
+def test_claude_code_a_call_that_cannot_say_its_price_counts_as_much_as_the_dearest_one(program):
+    program.says(INIT, answered()).ask(BRIEF, (), 10, 1)
+    for lines in ((INIT,), (INIT, "not json")):
+        assert failure(program.says(*lines)).usd == 0.03
+
+
 def test_claude_code_a_refusal_is_final(program):
     error = failure(program.says(INIT, result(is_error=True, stop_reason="refusal", result="safeguards", terminal_reason="api_error"), code=1))
     assert (error.reason, error.again, error.usd) == ("model_refused", False, 0.03)

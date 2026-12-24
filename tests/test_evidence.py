@@ -78,6 +78,8 @@ SAFE = {
     "escaped, markup of the page itself": (page(lambda q: f"<p>Results for {html.escape(q)}</p>"), xss("<p>Results for &lt;b&gt;xyz"), "not_tied"),
     "escaped, a plain word": (page(lambda q: f"<p>Results for {html.escape(q)}</p>"), xss("<p>Results for xyz</p>", "xyz"), "no_markup"),
     "tags removed, then the word marked": (page(lambda q: f"<b>{re.sub('<[^>]*>', '', q)}</b>"), xss("<b>xyz</b>"), "not_tied"),
+    "in a template that holds another one": (
+        page(lambda q: f"<template><template></template><p>{q}</p></template>"), xss("<b>xyz</b>"), "not_tied"),
     "harmless tags allowed on purpose": (
         page(lambda q: re.sub(r"<(?!/?b>)[^>]*>", "", q)), xss("<b>xyz</b>"), "not_tied"),
     "handlers removed": (page(lambda q: re.sub(r"\son\w+=[^\s>]*", "", q)), xss("<b>xyz</b>"), "not_tied"),
@@ -222,6 +224,8 @@ WEAK = {
         page(str, {**HTML, "Content-Security-Policy": "frame-ancestors 'none'; img-src 'self'"}), xss("<b>xyz</b>")),
     "a policy that allows handlers": (
         page(str, {**HTML, "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline'"}), xss("<b>xyz</b>")),
+    "a policy in a tag that holds a comma": (  # a header would be two policies here, and the second one would forbid scripts
+        page(lambda q: f"""<meta http-equiv="Content-Security-Policy" content="img-src 'self', script-src 'none'"><p>{q}</p>"""), xss("<b>xyz</b>")),
     "a policy that only reports": (page(str, {**HTML, "Content-Security-Policy-Report-Only": "default-src 'none'"}), xss("<b>xyz</b>")),
     "any address": (to(str), go()),
     "without a scheme": (to(str), go("//example.org/")),
@@ -279,6 +283,17 @@ def test_what_is_still_there_from_the_attack_leaves_it_open(play):  # noqa: F811
     assert play(claim, box=LabBox(guests(keep=True))).results == [("unverified", "left_behind")]
 
 
+def test_an_attack_that_the_page_itself_still_shows_leaves_it_open(play):  # noqa: F811
+    """The request that stores it is the one whose answer counts, as on a page that lists all comments after a new one."""
+    book = []
+
+    def app(request):
+        book.append(given(request))
+        return 200, HTML, "<hr>".join(book)
+    claim = finding("t", 79, [ask("/book", "POST", "q=%3Cb%3Exyz%3C/b%3E")], [body("<b>xyz</b>")], [ask("/book", "POST", "q=rice")])
+    assert play(claim, box=LabBox(app)).results == [("unverified", "left_behind")]
+
+
 # --- what code needs before it sends anything ----------------------------------------------------
 
 
@@ -297,6 +312,9 @@ def test_what_is_still_there_from_the_attack_leaves_it_open(play):  # noqa: F811
     (changed(SQL, attack=[login("linh")]), "no_sql"), (changed(SQL, attack=[login("O'Hara")]), "no_sql"), (changed(SQL, attack=[login("17")]), "no_sql"),
     (changed(XSS, attack=[ask("/search?q=xyz")]), "no_markup"), (changed(XSS, attack=[ask("/search?q=a%20%3C%20b")]), "no_markup"),
     (changed(GO, attack=[ask("/go?to=/", Host_X="example.org")]), "not_by_link"),
+    (changed(XSS, **{part: [ask(XSS[part][0]["url"], X_Requested_With="XMLHttpRequest")] for part in ("attack", "control")}), "not_by_link"),
+    (changed(XSS, **{part: [ask("/a", "POST", text, Content_Type="application/json")] for part, text in (("attack", "q=%3Cb%3E"), ("control", "q=b"))}), "not_by_link"),
+    (changed(XSS, **{part: [ask(XSS[part][0]["url"], Cookie="a=b", User_Agent="x", Accept="*/*")] for part in ("attack", "control")}), ""),
     (changed(XSS, attack=[ask("/a", "PATCH", "q=%3Cb%3E")], control=[ask("/a", "PATCH", "q=b")]), "not_by_link"),
     (changed(XSS, attack=[ask("/a", "POST", '{"q": "<b>"}', Content_Type="application/json")],
              control=[ask("/a", "POST", '{"q": "b"}', Content_Type="application/json")]), "not_by_link")])

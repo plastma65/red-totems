@@ -6,6 +6,7 @@ without a network and with 127.0.0.1 as the only name server."""
 import asyncio
 import ipaddress
 import json
+import re
 import socket
 import sys
 import threading
@@ -18,7 +19,7 @@ from servers import Authority, Client, NameServer, Upstream, running_proxy
 
 from red_totems import proxy
 from red_totems.lease import Lease, Watch
-from red_totems.policy import Policy, StateChange, Target
+from red_totems.policy import MAX_PATH, Policy, StateChange, Target
 
 NAME, OTHER = "app.test", "other.test"
 GOOD, CANARY = "127.0.0.2", "127.0.0.3"
@@ -384,11 +385,49 @@ def test_a_request_whose_end_is_unclear_is_refused(setup, answers, head, body, r
     assert setup.reasons == [reason] and untouched(setup.good)
 
 
+@pytest.mark.parametrize("head, body, reason", [
+    (f"POST /x HTTP/1.1\r\nX-A: a\rContent-Length: 0\rConnection: keep-alive\r\nContent-Length: {len(HIDDEN)}", HIDDEN, "header_unclear"),
+    ("GET /x HTTP/1.1\r\nX-A: a\rX-HTTP-Method-Override: DELETE", "", "header_unclear"),
+    ("GET /x HTTP/1.1\r\nX-A: a\r\n X-HTTP-Method-Override: DELETE", "", "header_unclear"),
+    ("GET /x HTTP/1.1\r\nX-A: a\0b", "", "header_unclear"), ("GET /x HTTP/1.1\r\nX-A: a\x0bb", "", "header_unclear"),
+    ("GET /x?a\x1fb HTTP/1.1", "", "path_unclear"),
+], ids=["a whole request", "a method", "folded", "NUL", "vertical tab", "in the query"])
+def test_a_character_that_may_end_a_line_is_refused(setup, answers, head, body, reason):
+    with setup.proxy() as port:
+        assert send(setup, port, head, body) == 403
+    assert setup.reasons == [reason] and untouched(setup.good)
+
+
+def test_control_without_that_check_the_hidden_request_arrives(setup, answers, monkeypatch):
+    monkeypatch.setattr(proxy, "CONTROL", re.compile(rb"(?!)"))
+    with setup.proxy() as port:
+        send(setup, port, f"POST /x HTTP/1.1\r\nX-A: a\rContent-Length: 0\rConnection: keep-alive\r\nContent-Length: {len(HIDDEN)}", HIDDEN)
+    assert [request[0] for request in setup.good.requests] == ["POST", "DELETE"]
+
+
+def test_ordinary_headers_pass(setup, answers):
+    with setup.proxy() as port:
+        assert send(setup, port, "GET /x HTTP/1.1\r\nX-A: a\tb\r\nUser-Agent: th\u1eed (x; y)\r\nX_B:\r\nCookie: a=b; c=\"d\"", "") == 200
+    assert setup.good.headers[0]["x-a"] == ["a\tb"]
+
+
+def test_the_whole_path_is_in_the_log(setup, answers):
+    path = "/" + "a" * 5000 + "/end"
+    with setup.proxy() as port:
+        assert send(setup, port, f"GET {path} HTTP/1.1", "") == 200
+        assert send(setup, port, f"GET {path * 2} HTTP/1.1", "") == 403
+    setup.entries(2)
+    first, second = setup.log
+    assert first["path"] == path and "path_length" not in first
+    assert len(second["path"]) == MAX_PATH and second["path_length"] == 2 * len(path)
+
+
 @pytest.mark.parametrize("head, body", [
     ("POST /x HTTP/1.1\r\nContent-Length: 0\r\nTransfer-Encoding: chunked", f"0\r\n\r\n{HIDDEN}"),
     (f"POST /x HTTP/1.1\r\nContent-Length: 0\r\nContent-Length: {len(HIDDEN)}", HIDDEN),
     ("POST /x HTTP/1.1\r\nTransfer-Encoding: x\r\nTransfer-Encoding: chunked", f"0\r\n\r\n{HIDDEN}"),
     ("POST /x HTTP/1.1\r\nContent-Length : 0", ""),
+    ("GET /x HTTP/1.1\r\nX-A\rX-HTTP-Method-Override: DELETE", ""),
     ("POST /x HTTP/1.1\r\nContent-Length: 0\r\nX-HTTP-Method-Override : DELETE", ""),
 ])
 def test_contradicting_lengths_and_broken_headers_reach_nothing(setup, answers, head, body):

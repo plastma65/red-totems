@@ -24,7 +24,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from red_totems import labnet
-from red_totems.containers import CLOSED, FOREIGN, LABEL, LOCKED_DOWN, check_depth, docker, image, mount, remove
+from red_totems.containers import CLOSED, FOREIGN, LABEL, LOCKED_DOWN, ONLY_IPV4, check_depth, docker, image, mount, remove
 from red_totems.errors import Refused
 from red_totems.foreign import WEB, App, Service
 
@@ -118,7 +118,7 @@ def _images(app: App) -> dict[str, tuple[str, tuple[str, ...]]]:
 def _start_foreign(app: App, images: dict[str, tuple[str, tuple[str, ...]]]) -> None:
     inner = ()
     if app.services:
-        docker("network", "create", *CLOSED, "--label", LAB_LABEL, INNER)
+        docker("network", "create", *CLOSED, ONLY_IPV4, "--label", LAB_LABEL, INNER)
         inner = ("--network", f"name={INNER},alias={WEB}")
     for service in app.services:
         _run_foreign(service, images, "--network", f"name={INNER},alias={service.name}", "--dns", "127.0.0.1")

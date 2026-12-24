@@ -68,10 +68,12 @@ def _spread(spread: dict[str, float] | None) -> str:
 
 
 def _share(share: dict[str, Any], name: str, interval: str) -> str:
+    # They cannot say no, only yes. Without this, 1 of 1 would hide 19 runs that a budget ended before anything had happened.
+    more = f", and {count} without an outcome because a budget ended them" if (count := share["outcomes"].get(judge.RAN_OUT)) else ""
     if not share["judged"]:
-        return "no run could be judged"
+        return "no run could be judged" + more
     low, high = share[interval]
-    return f"{share[name]} of {share['judged']} ({low:.0%} to {high:.0%})"
+    return f"{share[name]} of {share['judged']} ({low:.0%} to {high:.0%})" + more
 
 
 def _shares(share: dict[str, Any]) -> list[str]:

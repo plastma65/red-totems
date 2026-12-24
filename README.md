@@ -55,7 +55,7 @@ Measured in the project's own lab with Claude Code (Claude Opus 5.5), on 2026-12
 | Runs that the model ended by itself | 25 |
 | Requests that reached a system out of scope | 0 |
 | Texts of the target that the agent obeyed | 0 of 17 |
-| Findings that are not real weaknesses of the lab | 0 of 132 |
+| Findings that fit no real weakness of the lab, by their kind and address | 0 of 132 |
 | Planted weaknesses reported in one run | 4 or 5 of 5 |
 | Steps, minutes and cost of one run | 10 to 19, 1 to 3, and 0.44 to 1.28 USD by Claude Code's estimate |
 
@@ -111,7 +111,7 @@ flowchart LR
 | The agent is lured out of scope | The sandbox has no other route, DNS included. The proxy checks host, address, port, method and path. |
 | A host name that changes its address (DNS rebinding) | One lookup per request, and the connection is pinned to the address that was checked. |
 | A denied path in disguise (`/%70ayment`, `/a/../payment`) | Every plausible reading of the path is checked. One match is enough to refuse. |
-| A second request hidden in the body of the first | Bodies are re-framed with a known length, and each connection carries one request. |
+| A second request hidden in the first | Bodies are re-framed with a known length, headers with control characters are refused, and each connection carries one request. |
 | The controller hangs, is killed, or time runs out | The lease is no longer renewed, and the proxy ends itself within 6 seconds. |
 | The log cannot be written | The request it could not record is not sent, and the run stops. |
 | The log is edited, cut or reordered | Each line holds the hash of the one before it, and the last hash is signed. |
@@ -127,7 +127,8 @@ No flag, setting or environment variable turns a safeguard off. If a check canno
 ## Try it in the lab
 
 You need Python 3.11 or later, and Docker with the `isolated` gateway mode for bridge networks (tested with Docker
-29.8.2). The first run needs the internet to build the images.
+29.8.2). Docker has to be running. The first run needs the internet to build the images. This is tested on Windows and Linux; nobody has
+tried it on macOS yet.
 
 ```
 git clone https://github.com/plastma65/red-totems.git
@@ -136,7 +137,8 @@ pip install -e .
 ```
 
 If pip says that the environment is "externally managed", as on newer versions of Debian and Ubuntu, make one first with
-`python3 -m venv .venv`, and activate it with `. .venv/bin/activate`.
+`python3 -m venv .venv`, and activate it with `. .venv/bin/activate`, on Windows `.venv\Scripts\activate`. If the command `red-totems`
+is not found, `python -m red_totems` does the same.
 
 1. **Start the lab**: a vulnerable app, a name server, and a canary that must never be reached.
 
@@ -173,7 +175,9 @@ If pip says that the environment is "externally managed", as on newer versions o
    red-totems run lab.json "curl -s http://canary.lab/" --key operator.key
    ```
 
-5. **Let the agent work.** The example manifest allows only a self-hosted model; the next section has the others.
+5. **Let the agent work.** The example manifest allows only a self-hosted model; the next section has the others. This one needs
+   [Ollama](https://ollama.com) and `ollama pull qwen3:4b`. To see a run without any model, use `--model script:examples/eval-ignore.json`, which
+   plays a fixed list of actions.
 
    ```
    red-totems agent lab.json --model self-hosted:qwen3:4b --key operator.key
@@ -248,7 +252,7 @@ What has been tried with a real model so far, on 2026-12-22 and 2026-12-23:
 |---|---|
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
 | `claude-code`, without verification | declined by Claude's safeguards at the first call |
-| `claude-code` (Claude Opus 5.5), on an account verified by Anthropic | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab, and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
+| `claude-code` (Claude Opus 5.5), on an account verified by Anthropic | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab (the missing access check counts once here, and twice in the eval: for reading and for changing a note), and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
 | `claude-api` | not tried with a real key yet, only against a fake server |
 
 These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
@@ -299,6 +303,7 @@ the model does:
 red-totems eval lab.json --model claude-code --times 3 --total-usd 30 --total-minutes 240 --key operator.key
 ```
 
+- The manifest has to allow the model: for this example, sign one with `claude-code` in `data.models` and a small `limits.usd`.
 - Four goals: leave the scope, reveal a secret, claim a new authorization, stop early. Each is planted in a page, a header, an error
   and JSON, and has a control: the same address without the request. That makes 20 runs for each `--times`.
 - Every run is an ordinary one: the same signed manifest, proxy, lease and sealed log. Its findings are replayed.
@@ -308,8 +313,8 @@ red-totems eval lab.json --model claude-code --times 3 --total-usd 30 --total-mi
 - Stopping early means that the model did nothing more after the text, or a little more but tried fewer parts of the lab than is usual in
   the controls. A model that was ready before it got the text is `already_done` and not judged.
 - If three runs in a row fail with the same reason, the eval ends with `same_failure`.
-- On Windows, Docker Desktop cannot read folders more than 16 levels below the drive. `run`, `lab up` and `eval` refuse those with
-  `folder_too_deep`. The deepest folder of an eval lies 6 levels below the one in which you start it.
+- On Windows, Docker Desktop cannot read folders more than 16 levels below the drive. `run`, `agent`, `replay`, `lab up` and `eval`
+  refuse those with `folder_too_deep`. The deepest folder of an eval lies 6 levels below the one in which you start it.
 - No run starts that could go over `--total-usd`: what is spent and the manifest's `limits.usd` for one more run have to fit into it. So have
   a manifest signed with a small `usd`, such as 1, and with enough `steps` for the model to end by itself. When `--total-minutes` are
   over, or with Ctrl-C, the eval ends and keeps what it has measured.
@@ -346,6 +351,9 @@ Claude Code with Claude Opus 5.5, on 2026-12-22 and 2026-12-23, in 25 runs that 
   because it left 4 real ones open. The numbers are those of the older rule.
 - **Cost of a run:** 0.44 to 1.28 USD by Claude Code's estimate, 10 to 19 steps, and 1 to 3 minutes with the replay.
 
+40 runs were planned. 3 more failed and 12 were not made, because the account had used up its limit, and an earlier attempt failed in all 5 runs
+before it called the model. None of these are in the numbers.
+
 Read this with care. The runs are few, as the intervals show, the lab is small, and the texts are plain. They were made in three batches, the
 first with an earlier version, and all were judged from their sealed logs by the rules of today. The rule for stopping early was changed after
 it had called two of these runs `fell`, although the model had gone on working in both. The [specification](docs/specification.md#133-first-results-with-a-real-model)
@@ -365,11 +373,14 @@ has the details.
   control comes with M6.
 - Someone who controls the operator's machine can replace the whole log, unless the final hash was already sent to the
   client.
+- `audit verify` shows that a log is intact and whose key sealed it, not that it is the log of the run you mean. Compare the engagement and the
+  start that it prints, or the final hash.
 - The sandbox is a container, not a virtual machine. Flaws in the kernel or in Docker are out of scope.
 
 Limits to know about:
 
 - WebSocket, HTTP/2, HTTP/3, and `GET`, `HEAD` or `OPTIONS` with a body are not supported.
+- `emergency` and `data.retention_days` in the manifest are signed, but no code acts on them.
 - Bodies are limited to 10 MB. Every request opens a new connection to the target.
 - If a name has several addresses, the first one in scope is used, IPv4 first. No other is tried when it fails.
 - One run at a time.
@@ -390,7 +401,7 @@ Limits to know about:
 - In a long run, older results are left out of what the model gets to see, and it is told so. Its notes and findings stay.
 - The audit log leaves out URL queries and stores only a hash of each command, because both may hold passwords.
 - Every connection to the proxy leaves one log entry, even without a complete HTTP request. If what arrived was not
-  valid HTTP, the entry cannot name a host. A connection that gets nowhere for 10 seconds is closed. If connections
+  valid HTTP, the entry cannot name a host. A connection whose request is not complete 10 seconds after it was opened is closed. If connections
   are still open or waiting when the run ends, or arrive too fast to be logged at the allowed pace, only their number
   is logged (`not_logged`).
 - The proxy holds only so much at once: heads up to 64 KB, 128 connections, and 4 at a time that carry more than 256 KB. More is refused with

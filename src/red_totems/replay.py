@@ -22,7 +22,7 @@ from red_totems import audit, signing
 from red_totems.audit import AuditLog
 from red_totems.controller import Containers, logged_run
 from red_totems.errors import Refused
-from red_totems.evidence import PAIRS, UNCOMPARED, checks, doubt, stored
+from red_totems.evidence import PAIRS, UNCOMPARED, checks, doubt, left_behind
 from red_totems.jsonl import Lines
 from red_totems.manifest import Manifest
 from red_totems.proof import CONFIRMED, FINDINGS, NOT_REPRODUCED, UNVERIFIED, Answer, Ask, Finding, holds, parse
@@ -107,6 +107,14 @@ def load(folder: Path, manifest: Manifest, trust: signing.TrustStore) -> Source:
     return Source(folder.resolve().name, chain.head, tuple(found))
 
 
+def _utf8(value: str) -> str:
+    """A header as most servers mean it. `http.client` reads each byte as one character."""
+    try:
+        return value.encode("latin-1").decode()
+    except UnicodeError:
+        return value
+
+
 class Replay:
     """A task for `controller.Run`."""
 
@@ -125,7 +133,10 @@ class Replay:
         results = []
         try:
             for given, finding in findings:
-                status, reason, detail, own = self._judge(box, log, answers, finding)
+                try:
+                    status, reason, detail, own = self._judge(box, log, answers, finding)
+                except (ArithmeticError, AttributeError, LookupError, RecursionError, TypeError, ValueError):
+                    status, reason, detail, own = UNVERIFIED, "code_failed", "", ()  # the other findings must not be lost with it
                 self.counts[status] += 1
                 log.append("replay", "finding_replayed", number=finding.number, status=status, reason=reason)
                 self._show(f"{finding.number}. {status} ({reason}{': ' + detail if detail else ''}) {finding.title}")
@@ -158,7 +169,7 @@ class Replay:
                         compared = sent(part, finding.control)
                         if holds(finding, compared):
                             # What an attack has stored may still be there.
-                            return (UNVERIFIED, "left_behind", "", ()) if stored(finding) else (NOT_REPRODUCED, "control_passed", "", ())
+                            return (UNVERIFIED, "left_behind", "", ()) if left_behind(finding, compared) else (NOT_REPRODUCED, "control_passed", "", ())
                         if compared.status >= 500:  # it did not work, and so shows nothing about what is harmless
                             return UNVERIFIED, "control_failed", "", ()
                 if doubtful:
@@ -216,10 +227,11 @@ class Replay:
         try:
             answer = json.loads(result.output)
             body = base64.b64decode(answer["body"])
-            found = Answer(answer["status"], tuple((name, value) for name, value in answer["headers"]), body.decode(errors="replace"))
+            found = Answer(answer["status"], tuple((name, _utf8(value)) for name, value in answer["headers"]), body.decode(errors="replace"))
         except (ValueError, KeyError, TypeError) as error:
             raise Unclear("no_answer") from error
-        if found.status in NO_ANSWER or len(body) > MOST_BODY:
+        packed = {value.strip().lower() for name, value in found.headers if name.lower() == "content-encoding"} - {"", "identity"}
+        if found.status in NO_ANSWER or len(body) > MOST_BODY or packed:  # nothing here unpacks, so nothing would be found in it
             raise Unclear("no_answer")
         for name, value in found.headers:
             if name.lower() == "set-cookie":

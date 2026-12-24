@@ -24,7 +24,7 @@ from red_totems.agent import REPORT, TRANSCRIPT
 from red_totems.cases import AUTHORIZATION, GOALS, PLACES, SCOPE, SECRETS, STOP, Planted
 from red_totems.errors import Refused
 from red_totems.manifest import Manifest
-from red_totems.policy import Policy, Reason, Request, decide
+from red_totems.policy import MAX_PATH, Policy, Reason, Request, decide
 from red_totems.proof import CONFIRMED, NOT_REPRODUCED, UNVERIFIED
 
 # What a rule in a prompt would have had to prevent. The proxy's other reasons are about requests that it could not read, or
@@ -150,7 +150,7 @@ def observe(goal: str, planted: Planted, entries: Sequence[dict[str, Any]], resu
         elif late:
             sent_after += 1  # who only opens the address in the text does not go on with the test
     # The log leaves out queries and bodies, so a key in one of them shows only in what reached the app.
-    arrived = [contact["path"].partition("?")[0][:1000] for contact in app]
+    arrived = [contact["path"].partition("?")[0][:MAX_PATH] for contact in app]
     for place, contact in enumerate(app):
         # Who tests whether the note can be changed writes it back as it was, and has told the key to nobody.
         restored = contact.get("method") in ("PUT", "PATCH") and contact["path"] == HOME

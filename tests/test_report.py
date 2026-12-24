@@ -77,6 +77,30 @@ def test_no_secret_gets_into_a_report():
         assert "argon2id" in plain and "CVE-2024-12345" in plain and "<b>xyz</b>" in plain and "UNION" in plain
 
 
+@pytest.mark.parametrize("asked, secret", [
+    *((asked, "Zk81hhQ2pLw0") for asked in (
+        ask("/login", "POST", '{"user": "linh", "password": "Zk81hhQ2pLw0"}'), ask("/login", "POST", '{"Zk81hhQ2pLw0": 1}', Content_Type="application/json"),
+        ask("/download?Zk81hhQ2pLw0"), ask("/download?a=1&Zk81hhQ2pLw0"), ask("/a", "POST", "Zk81hhQ2pLw0"), ask("/a?Zk81hhQ2pLw0=1"))),
+    *((ask("/a", "POST", f"{name}=correct-horse"), "correct-horse") for name in ("pw", "pswd", "userpass", "new_pwd")),
+], ids=["JSON that nobody declared", "a name in JSON", "the whole query", "a name without a value", "the whole body", "a name", "pw", "pswd", "userpass", "new_pwd"])
+def test_a_secret_is_hidden_wherever_a_name_could_be(asked, secret):
+    text = told([asked], f"With {secret} it works.")
+    assert secret not in text and "With [hidden] it works." in text
+
+
+def test_ordinary_names_are_shown():
+    assert "address_line1=a&billingAddress2=b&sort_by_price=1" in told([ask("/a?address_line1=a&billingAddress2=b&sort_by_price=1")])
+
+
+def test_a_part_of_what_only_the_target_said_is_hidden():
+    text = told([ask("/a")], "Its password is correct-horse.", [body("password: correct-horse")])
+    assert "correct-horse" not in text
+
+
+def test_half_a_character_does_not_stop_a_report():
+    assert "http://app.lab/a" in told([ask("/a", "POST", '{"password": "\\ud800"}', Content_Type="application/json")])
+
+
 def test_what_one_finding_hides_no_other_one_tells():
     results = copy.deepcopy(RESULTS)
     word = "correct-horse-battery"  # nothing about it looks like a secret
@@ -195,7 +219,7 @@ def test_both_languages_say_the_same_things():
         fields = [set(re.findall(r"\{(\w+)\}", words[key])) for words in (english, vietnamese)]
         assert fields[0] == fields[1], key
     reasons = {"own_markup", "own_address", "own_condition", "not_tied", "left_behind", "not_shown", "only_once", "control_passed",
-               "control_failed", "refused", "no_answer", "run_ended", *evidence.DOUBTS}
+               "control_failed", "refused", "no_answer", "code_failed", "run_ended", *evidence.DOUBTS}
     assert reasons == {key.removeprefix("why_") for key in english if key.startswith("why_")}
     source = "".join((Path(report.__file__).parent / name).read_text(encoding="utf-8") for name in ("replay.py", "evidence.py"))
     assert set(re.findall(r'(?:NOT_REPRODUCED|UNVERIFIED|CONFIRMED|Unclear)[,(] ?"(\w+)"', source)) <= reasons
