@@ -39,7 +39,7 @@ class Result:
     output: bytes
     cut_short: bool
     judged: tuple[tuple[str, dict[str, Any]], ...] = ()  # the first entries that the proxy wrote meanwhile
-    alive: bool = True  # whether the sandbox was still running afterwards. Docker says so, not the command.
+    alive: bool = True  # whether the sandbox and the proxy were still running afterwards. Docker says so, not the command.
 
 
 class Box:
@@ -91,11 +91,20 @@ class Box:
         finally:
             self._on_end("sandbox_stopped")
 
-    def _still_there(self) -> bool:
-        try:
-            return docker("inspect", "--format", "{{.State.Status}}", self._sandbox) == "running"
-        except Refused:  # removed, or Docker does not answer
-            return False
+    def gone(self) -> str:
+        """Which of the two containers no longer runs, as the reason for the end of the run, or an empty string. Docker says so."""
+        proxy = f"{self.name}-proxy"
+        for name, reason in ((self._sandbox, "sandbox_stopped"), (proxy, "proxy_stopped")):
+            try:
+                if docker("inspect", "--format", "{{.State.Status}}", name) != "running":
+                    return reason
+            except Refused:  # removed, or Docker does not answer
+                return reason
+        try:  # Docker hears of an end a moment later, and a command that lost its connection may be faster. This asks for processes.
+            docker("top", proxy)
+        except Refused:
+            return "proxy_stopped"
+        return ""
 
     def _start_proxy(self, on_event: OnEvent, on_end: Callable[[str], None]) -> str:
         name = f"{self.name}-proxy"
@@ -189,9 +198,9 @@ class Box:
         if seconds:
             timer.cancel()
         code = process.wait()
-        if not (alive := self._still_there()):  # said here as well, before the end of the command can count as the end of the work
-            self._on_end("sandbox_stopped")
-        return Result(code, bytes(kept), dropped, tuple(judged), alive)
+        if gone := self.gone():  # so that nobody goes on with a run that is over
+            self._on_end(gone)
+        return Result(code, bytes(kept), dropped, tuple(judged), not gone)
 
     def cut(self) -> None:
         """Stop all traffic now."""

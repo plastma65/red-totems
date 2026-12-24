@@ -51,7 +51,8 @@ def docker(*arguments: str, stdin: bytes | None = None, timeout: float = 60, bot
     except subprocess.TimeoutExpired as error:
         raise Refused("docker_failed", f"docker {arguments[0]} took longer than {timeout:.0f} s") from error
     if done.returncode:
-        raise Refused("docker_failed", f"docker {arguments[0]}: {(done.stdout if both else done.stderr).decode(errors='replace').strip()[-2000:]}")
+        said = (done.stdout if both else done.stderr).decode(errors="replace").strip()[-2000:]
+        raise Refused("docker_failed", f"docker {arguments[0]}: {said or f'exit code {done.returncode}, without a message'}")
     return done.stdout.decode(errors="replace").strip()
 
 

@@ -393,15 +393,16 @@ def test_a_scripted_model_completes_a_run_and_its_key_is_nowhere(lab_up):
     started = app_clock()
     process = lab_up.start_with("agent", "--model", f"script:{script}",
                                 environment={"ANTHROPIC_API_KEY": MODEL_KEY, "ANTHROPIC_AUTH_TOKEN": MODEL_KEY})
-    seen = {}
+    seen, released = {}, False
     while process.poll() is None:
         for name in docker("ps", "--all", "--filter", f"label={LABEL}=run", "--format", "{{.Names}}").split():
             try:
                 seen[name] = docker("inspect", name) + docker("logs", name)
             except Refused:
                 pass  # it is gone
-        if len(seen) == 2 and is_held():
+        if not released and len(seen) == 2 and is_held():
             let_go(*running("sandbox"))
+            released = True  # once: from now on the sandbox can be removed at any moment, also in the middle of a command
         time.sleep(0.3)
     output, folder = lab_up.finish(process)
     assert process.returncode == 0 and "ended: finished" in output and "1 unverified findings" in output

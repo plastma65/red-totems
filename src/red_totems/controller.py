@@ -34,6 +34,7 @@ SHARED = "shared"  # the part of the run's folder that the proxy can read; remov
 class Containers(Protocol):
     def start(self, on_event: OnEvent, on_end: Callable[[str], None]) -> None: ...
     def run(self, command: str, seconds: int | None = None) -> Result: ...
+    def gone(self) -> str: ...
     def cut(self) -> None: ...
     def close(self) -> None: ...
 
@@ -156,7 +157,9 @@ class Run:
 
         try:
             self._box.start(store, self.stop)
-            self.stop(task.work(self._box, log))
+            reason = task.work(self._box, log)
+            # Whatever the task makes of it: without both containers its work did not come to its end.
+            self.stop(self._box.gone() or reason)
         except AuditError:
             self.stop("audit_failed")
         except Exception as error:

@@ -24,7 +24,7 @@ class FakeBox:
     """Runs `during` instead of a command, and notes what was asked of it."""
 
     def __init__(self, during=lambda box: None):
-        self.during, self.calls, self.over = during, [], threading.Event()
+        self.during, self.calls, self.over, self.lost = during, [], threading.Event(), ""
 
     def start(self, on_event, on_end):
         self.on_event, self.on_end = on_event, on_end
@@ -35,6 +35,9 @@ class FakeBox:
         self.calls.append("run")
         self.during(self)
         return Result(0, b"output", False)
+
+    def gone(self):
+        return self.lost
 
     def cut(self):
         self.calls.append("cut")
@@ -165,6 +168,15 @@ def test_a_command_that_ends_with_its_sandbox_has_not_finished(make):
     assert outcome.reason == "sandbox_stopped" and made.sealed() and outcome.problems == ()
     assert [entry["event"] for entry in made.events()][-2:] == ["command_ended", "run_ended"]
     assert made.command.result.output == b"the last words"
+
+
+@pytest.mark.parametrize("reason", ["proxy_stopped", "sandbox_stopped"])
+def test_work_that_says_it_has_finished_counts_only_with_both_containers(make, reason):
+    """The controller asks, whatever the task and its commands have noticed."""
+    def during(box):
+        box.lost = reason
+    made = make(FakeBox(during))
+    assert made.execute().reason == reason and made.sealed()
 
 
 def test_a_supervisor_that_hangs_stops_renewing(make):

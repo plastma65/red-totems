@@ -116,7 +116,7 @@ def test_the_model_is_not_asked_again_once_the_sandbox_is_gone(play):
     model = Odd(*[Reply(Action("shell", {"command": "x"}))] * 5)
     played = play(model, box=Dying())
     assert model.calls == 1 and played.names().count("model_asked") == 1 and played.sealed and played.reason == "stopped"
-    assert played.transcript[-1]["text"].endswith("(The sandbox is gone.)")
+    assert played.transcript[-1]["text"].endswith("(The run is over: the sandbox or the proxy is gone.)")
 
 
 def test_a_sandbox_that_ends_while_the_model_thinks_ends_the_run(play):

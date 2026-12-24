@@ -8,7 +8,7 @@ import threading
 
 import pytest
 
-from red_totems import sandbox
+from red_totems import containers, sandbox
 from red_totems.containers import LOCKED_DOWN
 from red_totems.errors import Refused
 from red_totems.sandbox import COMMANDS, KEEPER, Box
@@ -19,11 +19,11 @@ CERTIFICATE = "-----BEGIN CERTIFICATE-----\nabc\n-----END CERTIFICATE-----\n"
 @pytest.fixture
 def made(tmp_path, monkeypatch):
     class Made(Box):
-        written, state = CERTIFICATE.strip(), "running"
+        written, state, proxy_state, processes = CERTIFICATE.strip(), "running", "running", True
 
         def __init__(self):
             super().__init__(tmp_path, b"{}", "", 60)
-            self._sandbox_image, self.calls, self.ends, self.gone = "image", [], [], threading.Event()
+            self._sandbox_image, self.calls, self.ends, self.over = "image", [], [], threading.Event()
 
         def _start_proxy(self, on_event, on_end):
             self._ca = CERTIFICATE
@@ -34,18 +34,21 @@ def made(tmp_path, monkeypatch):
     def docker(*arguments, stdin=None):
         box.calls.append((arguments, stdin))
         if arguments[0] == "inspect":
-            if not box.state:
+            state = box.proxy_state if arguments[-1] == f"{box.name}-proxy" else box.state
+            if not state:
                 raise Refused("docker_failed", "no such object")
-            return box.state
+            return state
+        if arguments == ("top", f"{box.name}-proxy") and not box.processes:
+            raise Refused("docker_failed", "is not running")
         return {"run": "the-id", "exec": box.written}.get(arguments[0], "")
 
     def wait(command, **options):
         assert command == ["docker", "wait", "the-id"]
-        box.gone.wait(10)
+        box.over.wait(10)
     monkeypatch.setattr(sandbox, "docker", docker)
     monkeypatch.setattr(sandbox.subprocess, "run", wait)
     yield box
-    box.gone.set()
+    box.over.set()
 
 
 def test_the_main_process_and_ca_belong_to_another_user_and_nothing_of_the_machine_is_in_it(made):
@@ -86,9 +89,26 @@ def test_docker_and_not_the_command_says_whether_the_sandbox_is_there(made, monk
     assert seen == [["docker", "exec", "--user", COMMANDS, "the-id", "sh", "-c", "a command"]]
 
 
+@pytest.mark.parametrize("state, processes, alive", [
+    ("running", True, True), ("running", False, False), ("paused", True, False), ("removing", True, False), ("", True, False)])
+def test_docker_says_whether_the_proxy_is_there_even_if_its_state_is_late(made, state, processes, alive):
+    made.start(lambda *event: None, made.ends.append)
+    made.proxy_state, made.processes = state, processes
+    assert made.gone() == ("" if alive else "proxy_stopped")
+    made.state = "exited"
+    assert made.gone() == "sandbox_stopped"
+
+
 def test_the_end_of_the_sandbox_is_noticed_without_a_command(made):
     heard = threading.Event()
     made.start(lambda *event: None, lambda reason: (made.ends.append(reason), heard.set()))
     assert made.ends == []
-    made.gone.set()
+    made.over.set()
     assert heard.wait(10) and made.ends == ["sandbox_stopped"]
+
+
+def test_a_docker_command_that_fails_without_a_word_leaves_its_exit_code(monkeypatch):
+    """Such as `docker exec` when its container is removed meanwhile: what ran in it was killed, and nobody says so."""
+    monkeypatch.setattr(containers.subprocess, "run", lambda *_, **__: subprocess.CompletedProcess([], 137, b"", b""))
+    with pytest.raises(Refused, match="docker exec: exit code 137"):
+        containers.docker("exec", "a-container", "true")

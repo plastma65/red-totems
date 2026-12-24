@@ -164,7 +164,7 @@ class Agent:
                 self._over.set()
             output = _shorten(result.output.decode(errors="replace"))
             return f"exit code {result.exit_code}\n<data {self._mark}>\n{output}\n</data {self._mark}>" + (
-                "\n(The sandbox is gone.)" if not result.alive
+                "\n(The run is over: the sandbox or the proxy is gone.)" if not result.alive
                 else "\n(The command was stopped: it took too long.)" if result.exit_code in (124, 137) else "")
         if action.tool == NOTE:
             return "Noted."
