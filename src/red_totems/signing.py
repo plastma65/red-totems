@@ -93,12 +93,16 @@ def load_private(path: Path, passphrase: str = "") -> Ed25519PrivateKey:
 
 
 def load_public(path: Path) -> Ed25519PublicKey:
+    return read_public(_read(path, "key_unreadable"), str(path))
+
+
+def read_public(data: bytes, what: str = "this") -> Ed25519PublicKey:
     try:
-        key = serialization.load_pem_public_key(_read(path, "key_unreadable"))
+        key = serialization.load_pem_public_key(data)
     except (ValueError, UnsupportedAlgorithm) as error:
-        raise Refused("key_unreadable", f"{path} is not a public key") from error
+        raise Refused("key_unreadable", f"{what} is not a public key") from error
     if not isinstance(key, Ed25519PublicKey):
-        raise Refused("key_unreadable", f"{path} is not an Ed25519 key")
+        raise Refused("key_unreadable", f"{what} is not an Ed25519 key")
     return key
 
 

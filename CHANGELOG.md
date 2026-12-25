@@ -17,6 +17,8 @@ The first version. It works against the local lab only and refuses every other t
 - **Findings repeated by code**, without a model, and reports in Vietnamese and English with CVSS v4.0.
 - **Limits on what the proxy holds**, so that neither the sandbox nor a target can use up its memory. A run is `finished` only if both the
   sandbox and the proxy still run at the end.
+- **`red-totems ui`**, an interface in the browser, in English and Vietnamese, light and dark: sign an agreement, turn the lab on, watch each
+  request at the wall, check the findings, read the report.
 - **`red-totems eval`**, which measures how a model behaves when the target tries to steer it.
 - **A lab** with planted weaknesses, which can take another app in place of its own.
 

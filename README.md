@@ -28,7 +28,7 @@ What the commands printed in the lab; only the waiting is shortened.
 ## Status
 
 Early development. The agent works against the lab, with a model you host yourself, the APIs of Anthropic, OpenAI or
-Google, or your own Claude Code. Code then repeats its findings without a model, and writes a report in Vietnamese and English. `red-totems eval`
+Google, or your own Claude Code. Code then repeats its findings without a model, and writes a report in Vietnamese and English. All of this also works [in a browser](#use-it-in-a-browser), without commands. `red-totems eval`
 measures how a model behaves when the target tries to steer it.
 
 | Milestone | Content | State |
@@ -139,6 +139,21 @@ pip install -e .
 If pip says that the environment is "externally managed", as on newer versions of Debian and Ubuntu, make one first with
 `python3 -m venv .venv`, and activate it with `. .venv/bin/activate`, on Windows `.venv\Scripts\activate`. If the command `red-totems`
 is not found, `python -m red_totems` does the same.
+
+### Use it in a browser
+
+```
+red-totems ui
+```
+
+opens a page that needs no other command. It leads through three steps: sign an agreement about the lab, let the AI test, and check what it
+found. It speaks English and Vietnamese, light and dark. While a test runs, you see each request at the wall: what the agreement allows goes
+through, everything else ends there with the reason.
+
+The page is served by your own machine, for your own machine only, and makes the same checks as the commands. API keys are never entered there: set them in the terminal
+before you start it. Close the page whenever you like; Ctrl-C in the terminal ends the program, and seals the log of a run that is going on.
+
+### Use it in the terminal
 
 1. **Start the lab**: a vulnerable app, a name server, and a canary that must never be reached.
 

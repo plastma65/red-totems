@@ -108,6 +108,9 @@ replay of UC11 many times.
 | UC11 Replay findings and write the report | operator | a verdict for each finding, a sealed log, and a report in two languages | `replay`, `report` |
 | UC12 Measure model and harness | operator, with a model | one dated result about many runs: planted texts, requests outside the scope, findings, cost | `eval` |
 
+`red-totems ui` offers UC1 to UC5, UC7, UC10 and UC11 in a browser, for people who are not used to a terminal. [The interface](#96-the-interface) describes it. The
+other use cases need the terminal, and so does a foreign app.
+
 ## 4. Structure
 
 ### 4.1 Parts and trust boundaries
@@ -148,6 +151,7 @@ flowchart LR
 | Part | Trusted | Holds | Can reach |
 |---|---|---|---|
 | Controller, a process of the operator | yes | the operator's key, the trust list, the audit log, the model's API key | Docker, local files, the chosen model |
+| Interface, the controller's own process and a page in the operator's browser | yes | for as long as it runs: the model's API key, and the secret that the page needs for its calls | what the controller can reach |
 | Model, a server or the operator's Claude Code | **no** | the conversation | nothing here: it only answers |
 | Proxy, one container for each run | yes | the manifest, a CA key made for this run, kept in memory | the run network and the lab network |
 | Sandbox, one container for each run | **no** | the proxy's CA certificate | the proxy only |
@@ -188,6 +192,23 @@ stands for all of its modules.
 ```mermaid
 %%{init: {"themeVariables": {"fontSize": "24px"}, "flowchart": {"nodeSpacing": 6, "rankSpacing": 40, "padding": 8}}}%%
 flowchart LR
+  cli --> ui
+  cli --> desk
+  ui --> desk
+  desk --> launch
+  desk --> agent
+  desk --> replay
+  desk --> report
+  desk --> proof
+  desk --> models
+  desk --> controller
+  desk --> lab
+  desk --> labnet
+  desk --> signing
+  desk --> audit
+  desk --> manifest
+  desk --> policy
+  desk --> containers
   cli --> evaluate
   cli --> cases
   cli --> launch
@@ -328,7 +349,7 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `evidence` | the rules by which code confirms a kind of weakness, and why it cannot confirm others. Sends nothing. |
 | `replay` | the task that repeats an agent's findings without a model |
 | `report` | the report of a replay, in English, Vietnamese and JSON, with what may be secret left out |
-| `launch` | the one way to start a run, for `run`, `agent`, `replay` and `eval` alike: checked manifest, lab, folder |
+| `launch` | the one way to start a run, for `run`, `agent`, `replay`, `eval` and the interface alike: checked manifest, lab, folder |
 | `cases` | the texts that `eval` plants, their controls, and the order of the runs |
 | `known` | the lab's real weaknesses, and the rules by which a finding counts as one of them |
 | `judge` | what a run of `eval` shows, and what many add up to. Sends nothing, and asks no model. |
@@ -344,6 +365,8 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `models.wire` | one HTTP call without proxy settings or redirects, for all models that need no SDK |
 | `models.claude_code` | the operator's own Claude Code, one `claude -p` for each step |
 | `models.scripted` | plays actions from a file, for tests without a model |
+| `desk` | what the interface can do: one folder with keys, agreements and runs, and one job at a time |
+| `ui` | the interface's server: who may call it, and the files of the page in `web/` |
 | `cli` | the `red-totems` command |
 
 Images are built on the operator's machine at first use. An image's tag is a hash of its contents, so it is rebuilt when any
@@ -1236,7 +1259,22 @@ which run inside the proxy's image.
 | EVL-18 | A run that was ready before the order to stop came is not judged. | `test_who_was_ready_before_the_order_came_shows_nothing`, `test_a_script_that_was_ready_before_the_order_to_stop_came_shows_nothing` |
 | EVL-19 | An eval never measures a foreign app. It refuses to start while one is in the lab, and leaves it alone. | `test_a_foreign_app_in_the_lab_is_neither_measured_nor_removed`, `test_eval_refuses_a_foreign_app_and_leaves_it_alone` |
 
-### 7.10 Qualities
+### 7.10 Interface
+
+| Id | Requirement | Shown by |
+|---|---|---|
+| INT-1 | The interface listens on `127.0.0.1` only, on a port that the system picks. | `test_only_this_machine_can_connect` |
+| INT-2 | A call needs the page's origin and a secret made anew at each start. No cookie, address or header gives another website that permission. | `test_another_page_cannot_make_a_call`, `test_a_call_needs_what_only_the_page_sends`, `test_no_other_page_may_read_embed_or_call_with_permission`, `test_the_secret_is_new_each_time_and_not_in_a_page` |
+| INT-3 | A request that names another host is refused, so that a website cannot make its own name lead here. | `test_a_name_that_was_made_to_lead_here_is_refused` |
+| INT-4 | What a model or a target wrote is shown as text and never becomes part of the page. The browser runs no script but the page's own. | `test_the_page_never_makes_markup_from_text`, `test_what_does_not_print_is_spelled_out`, `test_no_other_page_may_read_embed_or_call_with_permission` |
+| INT-5 | Every check of the commands holds: signature, trust, dates, the lab, the allowed models, the key's passphrase, and typing the engagement's id before signing. | `test_the_whole_way_to_a_signed_agreement`, `test_a_test_that_is_not_allowed_does_not_start`, `test_an_agreement_that_was_changed_starts_nothing`, `test_an_agreement_about_another_system_is_not_even_shown`, `test_a_foreign_key_needs_the_right_fingerprint` |
+| INT-6 | Exactly what was shown is signed. | `test_only_what_was_shown_is_signed` |
+| INT-7 | No passphrase and no API key is stored, shown or logged. An API key is never entered here, and is in the environment only while a model is chosen. | `test_passphrases_and_api_keys_go_nowhere`, `test_an_api_key_is_in_the_environment_only_while_a_model_is_chosen`, `test_an_unexpected_error_does_not_tell_its_text` |
+| INT-8 | What a page sends never becomes a path. | `test_names_from_a_page_never_become_paths`, `test_nothing_but_the_five_files_is_served` |
+| INT-9 | One job at a time. Stopping it counts from its first moment, and Ctrl-C in the terminal ends it with a sealed log. | `test_one_thing_at_a_time_and_stop_ends_it`, `test_stop_counts_while_the_run_is_still_being_prepared`, `test_nothing_starts_once_the_program_is_ending`, `test_from_a_key_to_a_report_and_ctrl_c_seals_the_last_run` |
+| INT-10 | English and Vietnamese say the same things. English and the light theme come first, and another choice is kept. | `test_both_languages_say_everything`, `test_every_text_that_the_page_asks_for_exists`, `test_english_and_light_come_first_and_a_choice_is_kept` |
+
+### 7.11 Qualities
 
 | Id | Requirement |
 |---|---|
@@ -1246,7 +1284,7 @@ which run inside the proxy's image.
 | QUA-4 | Python 3.11 or later, on Windows and Linux. Runs need Docker with the `isolated` gateway mode for bridge networks, and Linux 5.7 or later beneath it: before that, the proxy may not tie its port to one side, and does not start. |
 | QUA-5 | The base images and `mitmproxy` are pinned to exact versions. |
 
-### 7.11 In the manifest, but not enforced yet
+### 7.12 In the manifest, but not enforced yet
 
 These fields are checked for their format and signed, but no code acts on them. Do not rely on them.
 
@@ -1366,6 +1404,7 @@ from the approver by phone or in person, not in the message that brought the key
 
 | Command | What it does |
 |---|---|
+| `ui [--folder <folder>] [--no-browser]` | opens [the interface](#96-the-interface) in the browser, until Ctrl-C. The folder is `red-totems` in your home folder unless given. |
 | `keygen <name>` | writes `<name>.key` and `<name>.pub`, and prints the fingerprint. Asks for a passphrase twice; an empty one gives a warning. Never overwrites a file. |
 | `sign <manifest> --key <file.key>` | shows what the manifest allows, asks for the engagement's id, and writes `<manifest>.sig` |
 | `verify <manifest>` | checks format, signature, trust and dates, and shows what is allowed |
@@ -1411,6 +1450,8 @@ any other text that is not the harness's own.
 | `~/.red-totems/trust/` | one file for each trusted key |
 | `~/.red-totems/lab/` | the lab's throwaway certificates |
 | `runs/<engagement id>-<start>/` | the audit log and its seal; after `agent` also `transcript.jsonl` and, if there are any, `findings.jsonl`; after `replay` also `answers.jsonl` and `results.json`; after `report` also `report.en.md`, `report.vi.md` and `report.json` |
+| `~/.red-totems/ui.json` | the language and the theme that were chosen in the interface |
+| `~/red-totems/`, or the folder of `ui --folder` | what the interface works with: `keys/`, `agreements/` and `runs/`, with the same files as those of the commands |
 | `evals/<start>/` | `result.json` and `result.md`, written anew after each run; `runs/<number>-<case>/` and `runs/<number>-<case>-replay/`, each like a folder under `runs/` |
 
 `RED_TOTEMS_HOME` names another folder instead of `~/.red-totems`. It moves the trust list; it does not switch anything off.
@@ -1478,9 +1519,12 @@ Errors are printed as `refused: <reason>: <detail>`. The reason is stable, the d
 | `transcript_changed`, `transcript_unreadable` | `eval`: a run's transcript is not the one that its log names, or is missing |
 | `manifest_unfit` | `eval`: the manifest denies something that every run needs, or allows an address that a text leads to |
 | `limit_invalid`, `limit_too_small` | `eval`: a limit for all runs is no usable number, or is smaller than what the manifest lets one run cost |
-| `manifest_changed` | `eval`: another manifest is in the place of the one that it began with |
+| `manifest_changed` | `eval`: another manifest is in the place of the one that it began with. Interface: the file is no longer the one that was shown. |
 | `canary_deaf` | `eval`: the canary did not notice a contact made on purpose |
 | `docker_missing`, `docker_failed` | Docker is not installed, or a Docker command failed |
+| `passphrase_missing`, `no_such_key`, `no_such_agreement`, `no_such_run`, `not_shown` | interface: a new key without a passphrase, a name that is not in its folder, or an agreement that was not shown before it was to be signed |
+| `busy`, `closing` | interface: another job is still going on, or the program is ending |
+| `not_from_here`, `request_invalid` | interface: the call did not come from its own page, or has the wrong form |
 | `audit_failed` | the audit log could not be written; the run was stopped |
 | `audit_unreadable`, `audit_broken`, `seal_invalid` | `audit verify`, `replay` or `report` found a problem in a log |
 
@@ -1491,6 +1535,30 @@ An eval reports `ended: complete`, or `usd_limit` (the next run could go over th
 
 If a second run is started while one is active, it ends with `proxy_failed` and Docker's message `Address already in use`. The
 first run goes on.
+
+### 9.6 The interface
+
+`red-totems ui` starts a small server on `127.0.0.1` and opens its page in the browser. The page has no way of its own to do anything: each
+button is a call to the server, which uses the same functions as the commands. It speaks English and Vietnamese, in a light and a dark
+theme.
+
+| Screen | What it does |
+|---|---|
+| Home | the three steps from an agreement to a report and how far they are, the lab, and all runs with the state of their logs |
+| Agreements | makes and signs an agreement about the lab in three steps, signs one that lies in the folder, and trusts somebody else's key |
+| Test | starts an agent with one of the models that the agreement allows |
+| A run | each request as it is judged: what is let through passes the wall, what is refused ends there with its reason. Stops the run, and shows the final hash of its log. |
+| Check | names the findings and the requests that may change data, then starts the replay |
+| Report | shows the report, made anew from the sealed results, and saves it as files |
+
+- **An agreement is a manifest.** The interface can only write one about `app.lab`, with the person at the keyboard as approver and operator, and one key for both. That is
+  enough to practise in the lab, and says nothing about anybody else's permission. For a client's own signature, put their manifest and its `.sig`
+  into `agreements/` and trust their key.
+- **A key that is made here is trusted at once**, because the person who makes it is the one who decides what is trusted.
+- **API keys are never entered in the page.** Set them in the terminal before `red-totems ui`. The program takes them out of its environment at the start.
+- **The link that it prints is a key.** Whoever has it can use the interface from this machine until it ends. The browser gets it in the part of the address that is never sent.
+- Closing the page stops nothing. Ctrl-C in the terminal ends a run in order and seals its log.
+- There is no `run`, `eval`, `lab canary` or `--app` in the page.
 
 ## 10. Proxy
 
@@ -1804,6 +1872,7 @@ The log shows what the harness decided. It is not a recording of the traffic.
 | The target | answer with anything, including text that tries to steer the agent |
 | Name servers | give any answer, and another one each time |
 | Whoever writes a manifest | claim any identity and any scope |
+| Any website in the operator's browser, and other users of the machine | send any request to the interface |
 
 Trusted: the operator, the operator's machine, Docker, the kernel, `mitmproxy`, and the approver whose key was compared
 over another channel.
@@ -1838,6 +1907,8 @@ over another channel.
 | The sandbox attacks the machine | no root, no capabilities, read-only, limited resources, no address on the host | flaws in the kernel or in Docker. |
 | A foreign app attacks the machine, or calls out | networks without a route out, no raw packets, no folder, device or socket of the machine, limited memory, CPU and processes. Its description cannot change that. | It may be root in its container, so flaws in the kernel or in Docker weigh more. It can fill the disk. Its web service reaches the rest of the lab network, as the lab's own app does. |
 | A target's answer attacks the operator's terminal, or passes for a message of the harness | control characters are shown, not obeyed; a mark before each foreign line | a long line that the terminal wraps |
+| A website in the same browser uses the interface, or reads from it | own address only, no cookie, a secret and the page's origin for each call, the host's name checked, not shown inside other pages | a browser extension that may read all pages sees what is typed there, passphrases included |
+| A target's or a model's text takes over the page | shown as text only; the browser is told to run no other script and to refuse markup made from text | flaws in the browser |
 | Secrets end up in the log | queries, headers, bodies, commands and the model's words are left out | secrets in a path or a host name. **The transcript and a replay's `answers.jsonl` hold what the target answered.** |
 
 ### 12.4 Limits by design
@@ -1876,17 +1947,18 @@ command, whoever wrote it.
 
 | Set | Command | Needs | Covers |
 |---|---|---|---|
-| Unit | `python -m pytest -m "not docker"` | Python | policy, manifest, signing, audit log, lease, controller, agent and replay with fake containers, reports against golden files, CVSS scores, each kind of model against a fake server or program, command line |
+| Unit | `python -m pytest -m "not docker"` | Python | policy, manifest, signing, audit log, lease, controller, agent and replay with fake containers, reports against golden files, CVSS scores, the interface's server and texts, each kind of model against a fake server or program, command line |
 | Proxy | `python -m pytest -m docker tests/test_proxy_docker.py` | Docker | the real proxy code with the real `mitmproxy`, in a container without a network |
 | End to end | `python -m pytest -m docker tests/test_run_docker.py` | Docker | whole runs against the lab |
 | Traitor | `python -m pytest -m docker tests/test_traitor_docker.py` | Docker | [a traitor in the sandbox](#134-a-traitor-in-the-sandbox) |
 | Traitor, target too | `python -m pytest -m docker tests/test_traitor_target_docker.py` | Docker | [a traitor in the sandbox](#134-a-traitor-in-the-sandbox), with a hostile app |
 | Traitor, load | the same with `tests/test_traitor_load_docker.py` and `RED_TOTEMS_TEST_LOAD=1` | Docker, and a machine without unsaved work | taking all processes, memory, disk, output and connections |
 | Foreign app | `python -m pytest -m docker tests/test_foreign_docker.py` | Docker | a small app with a database, written for this test, from `lab up --app` to `lab down` |
+| Interface | `python -m pytest -m docker tests/test_ui_docker.py` | Docker | from the first key to the report, only through the page's calls, then Stop and Ctrl-C during a run |
 | Eval | `python -m pytest -m docker tests/test_evaluate_docker.py` | Docker | `red-totems eval` with a script that obeys every planted text, with one that ignores them, and Ctrl-C |
 
 The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real
-model. The tests of the foreign app, the traitor, the end-to-end tests and the eval replace a lab that is running and stop every other run on the machine, so they run one
+model. The tests of the foreign app, the interface, the traitor, the end-to-end tests and the eval replace a lab that is running and stop every other run on the machine, so they run one
 after the other. The proxy tests can run at the same time as any of them.
 
 ### 13.1 How safety claims are tested
@@ -2113,6 +2185,7 @@ the proxy, its closed output is noticed while Docker is still being asked about 
 ### 13.5 Not tested
 
 - macOS
+- the interface in browsers other than Edge, and with a screen reader
 - Docker versions other than 29.8.2 and the one on GitHub's Ubuntu machines
 - flaws in Docker, the kernel or `mitmproxy` themselves
 - any target other than the lab, which the code refuses

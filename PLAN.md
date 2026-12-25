@@ -86,6 +86,10 @@ model viết. Lỗi nào không diễn đạt được sẽ ghi là "chưa xác 
 **D6. v0.1 chỉ chạy với lab.** Code từ chối mọi mục tiêu ngoài mạng lab do harness tạo ra. Mục tiêu thật chỉ mở ở M6,
 kèm chứng minh quyền kiểm soát tên miền.
 
+**D7. Giao diện là lớp mỏng trên cùng các hàm của dòng lệnh.** `red-totems ui` mở một trang trong trình duyệt cho người chưa quen terminal.
+Trang chỉ gọi lại những hàm mà lệnh đang dùng, nên không có bước kiểm tra nào bị bớt. Máy chủ chỉ nghe ở `127.0.0.1` và coi mọi trang
+web khác trong trình duyệt là không đáng tin. Khóa API không nhập trong trang. Không thêm thư viện, không tải gì từ internet.
+
 ## 4. Manifest
 
 ```json

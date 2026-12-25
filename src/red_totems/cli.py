@@ -16,10 +16,11 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from red_totems import __version__, audit, cases, evaluate, foreign, lab, launch, models, replay, report, signing
+from red_totems import __version__, audit, cases, evaluate, foreign, lab, launch, models, replay, report, signing, ui
 from red_totems.agent import TRANSCRIPT, Agent
 from red_totems.containers import LABEL, remove
 from red_totems.controller import Command, Task
+from red_totems.desk import Desk
 from red_totems.errors import Refused
 from red_totems.manifest import DAYS, MODELS, Manifest, parse
 from red_totems.models.self_hosted import DEFAULT_URL, LEAST_ROOM, MOST_ROOM, ROOM
@@ -140,6 +141,11 @@ def audit_verify(options: argparse.Namespace) -> int:
     else:
         print("the chain is intact, but the log was never sealed: entries may be missing from the end")
         return 3
+    return 0
+
+
+def interface(options: argparse.Namespace) -> int:
+    ui.serve(Desk(options.folder, trust_store(), home()), options.browser)
     return 0
 
 
@@ -301,6 +307,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="red-totems", description="Authorized pentests with scope enforced outside the model.")
     parser.add_argument("--version", action="version", version=f"red-totems {__version__}")
     commands = parser.add_subparsers(title="commands", metavar="command")
+
+    command = commands.add_parser("ui", help="open the interface in your browser, for this machine only")
+    command.add_argument("--folder", type=Path, default=Path.home() / "red-totems",
+                         help="where it keeps keys, agreements and runs (default: red-totems in your home folder)")
+    command.add_argument("--no-browser", dest="browser", action="store_false", help="only print the link")
+    command.set_defaults(run_command=interface)
 
     command = commands.add_parser("keygen", help="make a signing key")
     command.add_argument("name", type=Path, help="where to write it; .key and .pub are added")
