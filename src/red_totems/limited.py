@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 Tuan Anh Tran
 """Where mitmproxy reads, made to ask `Intake` first. mitmproxy has a limit for bodies, but none for heads or for all together.
+And where it listens, made to do so on one side only.
 
-This replaces three names inside mitmproxy, whose version is fixed. If another version does not use them, `Gate` finds
-connections that are not counted and refuses them.
+This replaces four names inside mitmproxy, whose version is fixed. If another version does not use the three for reading, `Gate`
+finds connections that are not counted and refuses them.
 """
 
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import socket
 import struct
 import time
@@ -24,6 +26,7 @@ from mitmproxy.proxy.layers.http._events import ErrorCode, ResponseProtocolError
 
 from red_totems.intake import ANSWER, HEAD, LINES, REQUEST, Intake
 
+SIOCGIFADDR = 0x8915  # Linux: the IPv4 address of a network device
 LINGER_SECONDS = 10  # for the rest of an answer, once the connection is over
 ALL_SENT = (5, 6, 7)  # Linux's FIN_WAIT2, TIME_WAIT and CLOSE: the other side has confirmed everything, or is gone
 
@@ -118,6 +121,36 @@ async def _finish(writer: Any, sock: socket.socket) -> None:
             pause = min(2 * pause, 0.05)
 
 
+def device(address: str) -> str:
+    """The network device that has this IPv4 address."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        for _, name in socket.if_nameindex():
+            try:
+                found = fcntl.ioctl(sock, SIOCGIFADDR, struct.pack("256s", name.encode()))[20:24]
+            except OSError:  # has none
+                continue
+            if socket.inet_ntoa(found) == address:
+                return name
+    raise OSError(f"no network device has the address {address}")
+
+
+async def _listen(server: Any, host: str, port: int) -> list[asyncio.Server]:
+    """Opens the port only for what comes in through the device that has this address, which is the sandbox's side.
+
+    Linux takes a packet for any of its addresses from any device. So the address alone does not keep out somebody on the lab's
+    network who may change routes. Where the kernel does not allow this (before Linux 5.7), the proxy does not start.
+    """
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, device(host).encode())
+        sock.bind((host, port))
+        return [await asyncio.start_server(server.handle_stream, sock=sock)]
+    except BaseException:
+        sock.close()
+        raise
+
+
 def install(intake: Intake) -> None:
     def leave_soon(client: str) -> None:
         """A moment later, when whoever calls this is gone too."""
@@ -209,3 +242,4 @@ def install(intake: Intake) -> None:
 
     mode_servers.ProxyConnectionHandler = Handler  # type: ignore[misc]
     http.Http1Server, http.Http1Client = Server, Client  # type: ignore[misc]
+    mode_servers.RegularInstance.listen = _listen  # type: ignore[method-assign, assignment]

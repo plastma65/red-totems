@@ -317,7 +317,7 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `labnet` | the lab's addresses, and the rule that nothing else is a target |
 | `proxy` | judges each request, pins the address, records the decision |
 | `intake` | how many bytes the proxy may take in, for each connection and for all together |
-| `limited` | makes `mitmproxy` ask `intake` wherever it reads |
+| `limited` | makes `mitmproxy` ask `intake` wherever it reads, and listen on the sandbox's side only |
 | `containers` | calls the Docker command line, builds images |
 | `sandbox` | one run's network, proxy and sandbox |
 | `lab` | the lab's network, servers and certificates |
@@ -1073,7 +1073,7 @@ left out. A result from `script:FILE` says at its top that it tested the harness
 
 ## 7. Requirements
 
-"Shown by" names the test functions. They are in `tests/`, and those marked † in `tests/in_proxy_image/`, in `check_proxy.py` or `check_limits.py`,
+"Shown by" names the test functions. They are in `tests/`, and those marked † in `tests/in_proxy_image/`, in `check_proxy.py`, `check_limits.py` or `check_device.py`,
 which run inside the proxy's image.
 
 ### 7.1 Engagement
@@ -1115,6 +1115,7 @@ which run inside the proxy's image.
 | PRX-12 | Where the proxy cannot count what it reads, nothing gets through. | `test_without_the_limits_nothing_gets_through` † |
 | PRX-13 | An answer that was cut off never looks complete, and the log says why it was cut. | `test_an_answer_that_comes_too_late_is_refused_and_never_looks_complete` † |
 | PRX-14 | The proxy unpacks nothing. | `test_nothing_is_unpacked` † |
+| PRX-15 | The proxy's port is open only on the sandbox's side, also for somebody in the lab who may change routes. | `test_the_port_is_open_only_on_the_side_of_the_sandbox` †, `test_1_the_app_reaches_neither_the_proxy_nor_what_is_behind_it` |
 
 ### 7.4 Isolation
 
@@ -1230,7 +1231,7 @@ which run inside the proxy's image.
 | QUA-1 | No flag, setting or environment variable turns a safeguard off. |
 | QUA-2 | If a check cannot run, traffic stops. |
 | QUA-3 | `policy`, `manifest`, `audit`, `lease`, `labnet` and `intake` use only Python's standard library. |
-| QUA-4 | Python 3.11 or later, on Windows and Linux. Runs need Docker with the `isolated` gateway mode for bridge networks. |
+| QUA-4 | Python 3.11 or later, on Windows and Linux. Runs need Docker with the `isolated` gateway mode for bridge networks, and Linux 5.7 or later beneath it: before that, the proxy may not tie its port to one side, and does not start. |
 | QUA-5 | The base images and `mitmproxy` are pinned to exact versions. |
 
 ### 7.11 In the manifest, but not enforced yet
@@ -2068,7 +2069,11 @@ harness, and works alone or together with the agent. Verdicts and controls are a
 **Would these tests notice?** Eleven safeguards were switched off one at a time, as above. Ten times a test failed: the address on which the proxy listens, the sandbox kept off the lab's
 network, the limit on bodies, the escaping of codes, the mark before foreign lines, the check of the target, denied paths, the `Host` comparison, the values of code's own, and the
 answers that prove nothing in a replay. Without the refusal of `101` nothing changed, because `mitmproxy` is also set not to pass on other protocols; with both off a test failed.
-That a neighbour cannot route to the proxy's inner address is Docker's doing: it holds for a container that listens everywhere, too.
+That a neighbour could not route to the proxy's inner address was Docker's doing on the machine of these tests: it held for a container that listens everywhere, too.
+
+**A fifth hole, found by GitHub's machines** on 2026-12-25, where Docker does not stop that. Linux takes a packet for any of its addresses from any network device. So a container on the
+lab's network that may change routes got an answer from the proxy's port. No container of the harness has that right, foreign apps included, and what it had sent through the proxy would
+have been judged and logged like the sandbox's requests. Now the kernel opens the port only for what comes in on the sandbox's side (PRX-15). The test for it does not depend on Docker's firewall.
 
 The same was done with 26 parts of what closed the holes. Limits that are numbers were set to 4 times their value.
 
