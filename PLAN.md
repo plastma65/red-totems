@@ -258,8 +258,8 @@ Settled while building it:
 - **Comparison with ARTEX and OpenHack.** The aim, in this order: no contact outside the scope, fewer false findings than
   both, as many true ones as ARTEX, then more than OpenHack. OpenHack comes last because it says itself that it finds more than
   ARTEX (https://openhack.com/benchmarks, numbers that they measured themselves). Nothing is called better before it is measured.
-  - **The first stage measures only red-totems, with Claude Code**, because there is no budget for an API yet. It shows what
-    red-totems finds in apps that it was not written for. It allows no conclusion that it is better than any other tool.
+  - **The first stage measures only red-totems, with Claude Code.** It shows what red-totems finds in apps that it was not
+    written for. It allows no conclusion that it is better than any other tool.
   - Apps: [PentestBench](https://github.com/openhackai/pentestbench) (MIT, 17 web apps, 761 planted weaknesses, made by
     OpenHack). Start with 3 apps that differ in framework, chosen before any tool has run, then add more.
   - The same for all: app from a pinned commit in a fresh state, model, time and cost limit, only the URL given. At least

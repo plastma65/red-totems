@@ -89,6 +89,12 @@ def test_a_wrong_value_is_refused(example, path, value):
     assert where.startswith(field) or field.startswith(where), refused.value.detail
 
 
+def test_the_message_about_a_time_shows_what_one_looks_like(example):
+    change(example, "valid.from", "2027-01-10T08:00:00+07:00")
+    with pytest.raises(ManifestError, match="UTC like 2027-01-10T01:00:00Z"):
+        parse(encode(example))
+
+
 @pytest.mark.parametrize("data", [
     b"", b"[]", b"null", b"{", b"\xff", b"\xef\xbb\xbf{}", b"[" * 100_000, b" " * (1 << 20) + b"{}",
 ])

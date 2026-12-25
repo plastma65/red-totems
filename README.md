@@ -213,7 +213,7 @@ What the commands printed in the lab; only the waiting is shortened.
 
 3. **Write and sign the manifest.** Copy [examples/lab.example.json](examples/lab.example.json) to `lab.json`, put the
    approver's fingerprint in `approver.key_id`, and set `valid` to a period that includes now: the dates in the example are only an
-   example. `sign` shows what the manifest allows, and asks you to type the engagement's id, here `LAB-001`.
+   example. Times are in UTC and look like `2027-01-10T01:00:00Z`. `sign` shows what the manifest allows, and asks you to type the engagement's id, here `LAB-001`.
 
    ```
    red-totems sign lab.json --key approver.key

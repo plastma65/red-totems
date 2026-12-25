@@ -198,7 +198,9 @@ def _policy(valid: Any, scope: Any) -> Policy:
 
 
 def _timestamp(value: Any, where: str) -> datetime:
-    text = _text(value, where, _TIMESTAMP)
+    text = _text(value, where)
+    if not _TIMESTAMP.fullmatch(text):
+        raise ManifestError(where, "must be a time in UTC like 2027-01-10T01:00:00Z")
     try:
         return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError as error:
