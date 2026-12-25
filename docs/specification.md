@@ -53,7 +53,7 @@ target is a local lab.
 | M3 | the agent: model, tools, budgets | done |
 | M4 | findings replayed by code without a model, reports | done |
 | M5 | evaluation suite with prompt-injection cases | done |
-| v0.1 | first release, lab only | **planned** |
+| v0.1.0 | first release, lab only | done |
 | M5 | comparison with other tools, after v0.1 | **planned** |
 | M6 | real engagements, with proof of domain control | **planned** |
 

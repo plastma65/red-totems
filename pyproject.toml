@@ -15,7 +15,7 @@ dependencies = [
 description = "Authorized web application pentests by an AI agent, with scope enforced outside the model"
 readme = "README.md"
 license = "MIT"
-# Nothing is released yet: package indexes reject this classifier.
+# Released on GitHub only. Package indexes reject this classifier, so nobody can upload it there by mistake.
 classifiers = ["Private :: Do Not Upload"]
 
 [project.optional-dependencies]

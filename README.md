@@ -46,7 +46,7 @@ Early development, and for the lab only. What works today:
 | M4 | Findings replayed by code without a model, reports | done |
 | M5, part 1 | Evaluation suite with prompt-injection cases | done |
 | | An interface in the browser | done |
-| v0.1 | First release, lab only | next |
+| v0.1.0 | First release, lab only | done |
 | M5, part 2 | Comparison with other tools | after v0.1 |
 | M6 | Real engagements, with proof of domain control | planned |
 
