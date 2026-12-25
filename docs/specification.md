@@ -1979,25 +1979,24 @@ after the other. The proxy tests can run at the same time as any of them.
 
 ### 13.2 Results
 
-For commit `819385e`, 2026-12-25, on Windows 11 with Docker Desktop:
+For version 0.1.0, commit `13d25ec`, 2026-12-26, on Windows 11 with Docker Desktop:
 
 | Set | Result |
 |---|---|
-| Unit | 1,767 passed, 1 skipped (Linux file permissions), with Python 3.13 and with 3.14, in a minute and a half in five parallel parts |
+| Unit | 1,769 passed, 1 skipped (Linux file permissions), with Python 3.13 and with 3.14, in two minutes in three parallel parts |
 | Proxy, with the real mitmproxy | 180 checks passed in its image, in under 2 minutes |
-| Load on the proxy | 7 passed, in 3 minutes |
+| Load on the proxy | 7 passed, in 3 minutes, for commit `819385e`; not repeated since |
 | Foreign app in the lab | 7 passed, in 1 and a half minutes |
-| Interface, from the first key to the report | 1 passed, in 1 and a half minutes |
+| Interface, from the first key to the report | 1 passed, in about a minute |
 | End to end | 24 passed, in 7 minutes |
-| Traitor in the sandbox | 20 passed, in 8 minutes |
-| Traitor as the target | 20 passed, in 9 minutes |
+| Traitor in the sandbox | 20 passed, in 7 and a half minutes |
+| Traitor as the target | 20 passed, in 8 and a half minutes |
 | Eval | 4 passed, in about 27 minutes |
 
-The sets with Docker ran on the commits from `52db8b8` on. What changed after a set had run is not part of what it tests: the interface,
-documents, and two helpers of the traitor's tests, which ran again with them. After the interface's own set only one row of a table on
-the page changed, which that set does not look at.
+Only documents changed after these runs. Between `819385e` and this commit the code changed in two places: the version, and the message about a time in
+the manifest that is not in the expected form.
 
-Two tests failed in the first round, and the cause was in the tests both times. The trap on the machine itself looked for a free port in
+Two tests had failed in the first round for `819385e`, and the cause was in the tests both times. The trap on the machine itself looked for a free port in
 blocks that Windows reserves. The load test did not always reach the limit on processes in its time: 1 time in 4 with the old way of making
 them, 4 times in 4 with the new one. Both sets passed when they were run again.
 

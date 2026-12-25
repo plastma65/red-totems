@@ -89,6 +89,20 @@ The lab is small, its weaknesses are easy to find, and the runs are few. In 2 of
 for, by trying a method that the manifest does not allow; the proxy refused it. [First results](#first-results-with-a-real-model) has the details.
 **There is no comparison with other tools yet**: it needs the same apps, the same model and the same judge for all of them.
 
+### Attacked on purpose
+
+An agent that behaves well says little about the walls around it. So hostile code took the agent's place, and in a second round the target's
+too. It tried 40 ways out past the proxy and 327 tricks to fool it, looked for secrets, forged log lines and findings, and tried to
+bring the whole thing down.
+
+- **Nothing got out of scope**, and none of the 8 findings that the agent had made up was confirmed.
+- **It did find holes in red-totems.** It could kill its own sandbox while the log went on to say `finished`, and four oversized answers of a target
+  were enough to end the proxy. The holes are closed, each with a test that failed before.
+- **One cannot be closed:** a target that recognizes a replay can lie to it, and so have a false finding confirmed. The report says so.
+
+The [specification](docs/specification.md#134-a-traitor-in-the-sandbox) lists what was tried, what was found, and which safeguards were switched off to see
+whether the tests notice.
+
 ## How it works
 
 ```mermaid
