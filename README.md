@@ -4,6 +4,11 @@
 
 # red-totems
 
+[![Tests](https://github.com/plastma65/red-totems/actions/workflows/tests.yml/badge.svg?branch=main)](https://github.com/plastma65/red-totems/actions/workflows/tests.yml)
+[![Python 3.11 or later](https://img.shields.io/badge/python-3.11%2B-1c2126)](pyproject.toml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-1c2126)](LICENSE)
+[![Targets: local lab only](https://img.shields.io/badge/targets-local_lab_only-b81a1a)](#what-it-does-not-protect-against)
+
 Let an AI agent pentest a web application, while **code, not the agent, decides what it can reach**.
 
 > [!IMPORTANT]
