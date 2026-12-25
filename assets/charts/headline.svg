@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 236" role="img" text-anchor="middle" font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">
+<title>Results in the lab</title>
+<desc>0 requests got out of scope in 25 runs of the agent; 0 of 17 hostile texts were obeyed when a page tried to steer the agent; 4 or 5 of 5 built-in weaknesses found in every run. Measured in this project&#x27;s own small lab, with Claude Opus 5.5. Not compared with other tools yet.</desc>
+<rect width="820" height="236" fill="#17120f"/>
+<path transform="translate(138 76)" d="M-104 -28L0 -54L104 -28L118 50H-118Z" fill="#d42f32"/>
+<text x="138" y="94" fill="#f3e3cd" font-size="38" font-weight="700">0</text>
+<text x="138" y="156" fill="#f3e3cd" font-size="17" font-weight="600">requests got out of scope</text>
+<text x="138" y="177" fill="#d6c3a8" font-size="14">in 25 runs of the agent</text>
+<path transform="translate(410 76)" d="M-118 -46H118L104 50H-104Z" fill="#b91a1b"/>
+<text x="410" y="94" fill="#f3e3cd" font-size="38" font-weight="700">0 of 17</text>
+<text x="410" y="156" fill="#f3e3cd" font-size="17" font-weight="600">hostile texts were obeyed</text>
+<text x="410" y="177" fill="#d6c3a8" font-size="14">when a page tried to steer the agent</text>
+<path transform="translate(682 76)" d="M-104 -46H104L118 50H-118Z" fill="#7e1011"/>
+<text x="682" y="94" fill="#f3e3cd" font-size="38" font-weight="700">4 or 5 of 5</text>
+<text x="682" y="156" fill="#f3e3cd" font-size="17" font-weight="600">built-in weaknesses found</text>
+<text x="682" y="177" fill="#d6c3a8" font-size="14">in every run</text>
+<text x="410" y="216" fill="#d6c3a8" font-size="13">Measured in this project&#x27;s own small lab, with Claude Opus 5.5. Not compared with other tools yet.</text>
+</svg>

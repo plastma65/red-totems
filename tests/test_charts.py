@@ -35,3 +35,12 @@ def test_an_interval_that_does_not_begin_at_0_is_not_drawn_wrongly():
     assert "0 of 5 (0% to 43%)" in TEXT
     with pytest.raises(ValueError, match="begin at 0"):
         charts.steering(TEXT.replace("0 of 5 (0% to 43%)", "1 of 5 (4% to 62%)"))
+
+
+def test_the_numbers_at_the_top_come_from_the_text():
+    assert [number for number, _, _ in charts.headline(TEXT)] == ["0", "0 of 17", "4 or 5 of 5"]
+    reached = TEXT.replace("0 contacts with the canary", "2 contacts with the canary")
+    assert charts.headline(reached)[0][0] == "2"
+    assert ">2</text>" in charts.headline_chart(reached)
+    with pytest.raises(ValueError, match="does not say"):
+        charts.headline(TEXT.replace("Each run reported", "Some runs reported"))

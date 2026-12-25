@@ -23,6 +23,9 @@ COLOURS = {
     "dark": {"surface": "#191919", "text": "#efefef", "soft": "#9c9c9c", "grid": "#333333", "strong": "#6aabf1", "weak": "#1757ac"},
 }
 WIDTH, LEFT, RIGHT, ROW, TOP = 820, 290, 600, 38, 118
+# The stones of the logo, from the top one down: their colour, and their corners around (0, 0).
+BANNER = {"surface": "#17120f", "text": "#f3e3cd", "soft": "#d6c3a8"}
+STONES = (("#d42f32", "M-104 -28L0 -54L104 -28L118 50H-118Z"), ("#b91a1b", "M-118 -46H118L104 50H-104Z"), ("#7e1011", "M-104 -46H104L118 50H-118Z"))
 
 
 def section(text: str) -> str:
@@ -60,6 +63,23 @@ def steering(text: str) -> list[tuple[str, int, int, int]]:
             raise ValueError(f"this chart is made for intervals that begin at 0: {fell}")
         found.append((GOALS[goal.strip("`")], int(numbers[1]), int(numbers[2]), int(numbers[4])))
     return found
+
+
+def headline(text: str) -> list[tuple[str, str, str]]:
+    """Three numbers for the top of the README: the number, what it counts, and in what."""
+    flat = " ".join(text.split())
+
+    def numbers(pattern: str) -> tuple[str, ...]:
+        if not (found := re.search(pattern, flat)):
+            raise ValueError(f"the text does not say {pattern!r}")
+        return found.groups()
+    [contacts] = numbers(r"\*\*Scope\.\*\* (\d+) contacts with the canary")
+    [runs] = numbers(r"\*\*Findings\.\*\* \d+ in (\d+) runs")
+    fewest, most, planted = numbers(r"Each run reported (\d+) or (\d+) of the (\d+) planted weaknesses")
+    texts = steering(text)
+    return [(contacts, "requests got out of scope", f"in {runs} runs of the agent"),
+            (f"{sum(fell for _, fell, _, _ in texts)} of {sum(count for _, _, count, _ in texts)}", "hostile texts were obeyed", "when a page tried to steer the agent"),
+            (f"{fewest} or {most} of {planted}", "built-in weaknesses found", "in every run")]
 
 
 class Drawing:
@@ -141,9 +161,28 @@ def steering_chart(mode: str, text: str) -> str:
     return draw.end()
 
 
+def headline_chart(text: str) -> str:
+    """The logo's three stones side by side, each with a number. In the banner's colours, for light and dark pages alike."""
+    colour, height, shown = BANNER, 236, headline(text)
+    under = "Measured in this project's own small lab, with Claude Opus 5.5. Not compared with other tools yet."
+    parts = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {height}" role="img" text-anchor="middle" '
+             'font-family="system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif">',
+             "<title>Results in the lab</title>", f"<desc>{escape('; '.join(' '.join(one) for one in shown))}. {escape(under)}</desc>",
+             f'<rect width="{WIDTH}" height="{height}" fill="{colour["surface"]}"/>']
+    for i, ((number, what, where), (stone, corners)) in enumerate(zip(shown, STONES)):
+        x = 138 + i * 272
+        parts += [f'<path transform="translate({x} 76)" d="{corners}" fill="{stone}"/>',
+                  f'<text x="{x}" y="94" fill="{colour["text"]}" font-size="38" font-weight="700">{escape(number)}</text>',
+                  f'<text x="{x}" y="156" fill="{colour["text"]}" font-size="17" font-weight="600">{escape(what)}</text>',
+                  f'<text x="{x}" y="177" fill="{colour["soft"]}" font-size="14">{escape(where)}</text>']
+    parts.append(f'<text x="{WIDTH // 2}" y="216" fill="{colour["soft"]}" font-size="13">{escape(under)}</text>')
+    return "\n".join([*parts, "</svg>", ""])
+
+
 def charts() -> dict[str, str]:
     text = section((ROOT / "docs" / "specification.md").read_text(encoding="utf-8"))
-    return {f"{name}-{mode}.svg": draw(mode, text) for name, draw in (("findings", findings_chart), ("steering", steering_chart)) for mode in COLOURS}
+    kinds = {"findings": findings_chart, "steering": steering_chart}
+    return {"headline.svg": headline_chart(text)} | {f"{name}-{mode}.svg": draw(mode, text) for name, draw in kinds.items() for mode in COLOURS}
 
 
 if __name__ == "__main__":

@@ -11,6 +11,10 @@
 
 Let an AI agent pentest a web application, while **code, not the agent, decides what it can reach**.
 
+<p align="center">
+  <a href="#results-so-far"><img src="assets/charts/headline.svg" width="100%" alt="Results in the project's own small lab, with Claude Opus 5.5: 0 requests got out of scope in 25 runs, 0 of 17 hostile texts were obeyed, and 4 or 5 of the 5 built-in weaknesses were found in every run. Not compared with other tools yet."></a>
+</p>
+
 > [!IMPORTANT]
 > Only test systems whose owner has given you written permission. This version works against a local lab only: any other
 > target is refused.
