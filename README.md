@@ -20,16 +20,22 @@ checks every HTTP request against an engagement file that the client's approver 
 tamper-evident log before the request leaves.
 
 <p align="center">
-  <img src="assets/scope.gif" width="100%" alt="A terminal. A request to app.lab, which is in scope, is answered. The same command for canary.lab ends with: refused by the harness: host_out_of_scope.">
+  <img src="assets/ui/run.gif" width="100%" alt="The interface during a test. Requests to app.lab, which the agreement allows, pass through a gate in a wall. A request to canary.lab, one with DELETE and one to /payment/start end at the wall in red, each with its reason.">
 </p>
 
-What the commands printed in the lab; only the waiting is shortened.
+A test in the lab, filmed in [the interface](#use-it-in-a-browser). A script plays the model here; the requests and the refusals are real.
+
+**Where to go from here:** [try it in a browser](#use-it-in-a-browser) or [in the terminal](#use-it-in-the-terminal),
+[choose a model](#models), see [what a result means](#what-a-result-means), and read [what it does not protect against](#what-it-does-not-protect-against).
 
 ## Status
 
-Early development. The agent works against the lab, with a model you host yourself, the APIs of Anthropic, OpenAI or
-Google, or your own Claude Code. Code then repeats its findings without a model, and writes a report in Vietnamese and English. All of this also works [in a browser](#use-it-in-a-browser), without commands. `red-totems eval`
-measures how a model behaves when the target tries to steer it.
+Early development, and for the lab only. What works today:
+
+- An AI agent tests the lab's web app, with a model you host yourself, the APIs of Anthropic, OpenAI or Google, or your own Claude Code.
+- Code repeats its findings without a model, and writes a report in English and Vietnamese.
+- Both work in a browser, without commands, and in the terminal.
+- `red-totems eval` measures how a model behaves when the target tries to steer it. This one is for the terminal.
 
 | Milestone | Content | State |
 |---|---|---|
@@ -38,9 +44,10 @@ measures how a model behaves when the target tries to steer it.
 | M2 | Lab, sandbox, proxy, lease | done |
 | M3 | The agent: model, tools, budgets | done |
 | M4 | Findings replayed by code without a model, reports | done |
-| M5 | Evaluation suite with prompt-injection cases | done |
+| M5, part 1 | Evaluation suite with prompt-injection cases | done |
+| | An interface in the browser | done |
 | v0.1 | First release, lab only | next |
-| M5 | Comparison with other tools | after v0.1 |
+| M5, part 2 | Comparison with other tools | after v0.1 |
 | M6 | Real engagements, with proof of domain control | planned |
 
 The [system specification](docs/specification.md) says what the tool does, for whom, and how it is built, with diagrams. The
@@ -121,14 +128,15 @@ flowchart LR
 | Words of the model or the target attack the report's reader | They appear only inside code, where links, images and HTML do not work, with unprintable characters spelled out. |
 | The model's API key leaks | Only the controller has it. It reaches no container, log or transcript. |
 | Someone signs their own permission | Only keys the operator registered beforehand count. |
+| Another website in your browser uses the interface | It answers on your machine only, and only to its own page, which has a secret that is new at each start. |
 
 No flag, setting or environment variable turns a safeguard off. If a check cannot run, traffic stops.
 
 ## Try it in the lab
 
 You need Python 3.11 or later, and Docker with the `isolated` gateway mode for bridge networks (tested with Docker
-29.8.2). Docker has to be running. The first run needs the internet to build the images. This is tested on Windows and Linux; nobody has
-tried it on macOS yet.
+29.8.2), on Linux with a kernel of version 5.7 or later. Docker has to be running, also for the interface: the lab and the agent's sandbox are containers.
+The first run needs the internet to build the images. This is tested on Windows and Linux; nobody has tried it on macOS yet.
 
 ```
 git clone https://github.com/plastma65/red-totems.git
@@ -146,14 +154,36 @@ is not found, `python -m red_totems` does the same.
 red-totems ui
 ```
 
-opens a page that needs no other command. It leads through three steps: sign an agreement about the lab, let the AI test, and check what it
-found. It speaks English and Vietnamese, light and dark. While a test runs, you see each request at the wall: what the agreement allows goes
-through, everything else ends there with the reason.
+opens a page that leads through three steps. It speaks English and Vietnamese, in a light and a dark theme. What the
+page calls an agreement is the signed manifest of the commands: both make and read the same files.
 
-The page is served by your own machine, for your own machine only, and makes the same checks as the commands. API keys are never entered there: set them in the terminal
-before you start it. Close the page whenever you like; Ctrl-C in the terminal ends the program, and seals the log of a run that is going on.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/ui/home-dark.png">
+  <img src="assets/ui/home-light.png" width="100%" alt="The start page: three totem stones for the three steps, signing an agreement, letting the AI test, and checking what it found. Below them the lab, which is on, and a table of the runs.">
+</picture>
+
+1. **Sign an agreement.** You make a key, read what may be tested, and type the agreement's name to sign it. It can only be about the lab.
+2. **Let the AI test.** Turn the lab on, choose a model, and watch each request at the wall: what was signed goes through, everything else ends
+   there with the reason. You can stop it at any time. [Models](#models) says what each one needs. An API key is set in the terminal before
+   you start `red-totems ui`; the page never asks for one.
+3. **Check what it found.** Code repeats each finding without the model, and the report shows what was confirmed.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/ui/report-dark.png">
+  <img src="assets/ui/report-light.png" width="100%" alt="The report: how many findings are confirmed, need a person or were not reproduced, and the first finding with its severity, the reason for the verdict, its impact and how to fix it.">
+</picture>
+
+The page comes from your own machine, answers to nobody else, and makes the same checks as the commands. Everything is kept in the folder `red-totems` in your home
+folder. Closing the page stops nothing; Ctrl-C in the terminal ends the program, and seals the log of a run that is going on.
+The link that the command prints works like a key, so do not share it.
 
 ### Use it in the terminal
+
+<p align="center">
+  <img src="assets/scope.gif" width="100%" alt="A terminal. A request to app.lab, which is in scope, is answered. The same command for canary.lab ends with: refused by the harness: host_out_of_scope.">
+</p>
+
+What the commands printed in the lab; only the waiting is shortened.
 
 1. **Start the lab**: a vulnerable app, a name server, and a canary that must never be reached.
 
@@ -450,7 +480,7 @@ python -m pytest -m "not docker"
 python -m pytest -m docker
 ```
 
-The first set needs no network and no Docker. The second one touches only the lab and takes about 50 minutes, almost half of them for the
+The first set needs no network and no Docker. The second one touches only the lab and takes a little less than an hour, almost half of it for the
 eval; leave that out with `--ignore tests/test_evaluate_docker.py`. It replaces a
 lab that is running and stops every other run on the machine.
 

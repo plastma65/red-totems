@@ -15,6 +15,7 @@ Leave out real passwords, keys, and data of clients or other people.
 - Traffic that leaves the sandbox without passing the proxy, or reaches something that the manifest does not allow.
 - A request that arrives without an entry in the audit log, or a log that was changed and still verifies.
 - Anything in the sandbox, or from a target, that reaches the operator's machine, keys or model credentials.
+- Another website, or text from a model or a target, that uses the interface of `red-totems ui` or runs something in its page.
 - A run that says `finished` although it was cut short.
 - A false finding that a replay calls `confirmed` although the target answered honestly.
 

@@ -118,6 +118,7 @@ function frame(current) {
 }
 
 async function choose(changed) {
+  said.replaceChildren(); // it was said in the language chosen before
   settings = { ...settings, ...changed };
   dress();
   try { await call("settings", settings); } catch (problem) { say(explain(problem)); }

@@ -113,6 +113,7 @@ summary { cursor: pointer; text-decoration: underline; text-underline-offset: .2
 .sides { font-weight: 700; }
 .sides span:last-child, .beyond { padding-left: 1.25rem; }
 .sides i, .wall li i { background: var(--wall); }
+.wall li i { margin-top: -1px; } /* no seam between the stones on a scaled screen */
 .wall li { min-height: 3rem; }
 .inside { display: flex; align-items: center; gap: .9rem; padding: .3rem 0; }
 .inside::after { content: ""; flex: 1 0 1.5rem; height: 2px; background: currentColor; align-self: center; }
