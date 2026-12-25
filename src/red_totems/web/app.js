@@ -216,8 +216,8 @@ function runTable() {
   const title = el("h2", {}, t("runs"));
   if (!state.runs.length) return [title, el("p", {}, t("no_runs"))];
   const row = (run) => el("tr", {},
-    el("td", {}, run.started ? moment(run.started) : t("going")),
-    el("td", {}, link(place("run", run.name), t(`kind_${run.kind}`))),
+    el("td", {}, run.going ? t("going") : run.started ? moment(run.started) : ""),
+    el("td", {}, link(place("run", run.name), run.going || run.started ? t(`kind_${run.kind}`) : run.name)),
     el("td", {}, run.engagement),
     el("td", {}, run.going ? t("going") : run.counts ? t("counts", run.counts) : run.kind === "test" && run.reason === "finished" ? t("found", { n: run.findings }) : ending(run.reason)),
     el("td", {}, run.going ? "" : run.seal ? known("error", run.seal, "log_bad") : t("sealed")));
