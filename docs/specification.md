@@ -28,8 +28,8 @@ next, is in [PLAN.md](../PLAN.md).
 red-totems lets an untrusted AI agent test a web application that its owner has agreed to have tested. Code outside the
 agent decides what the agent can reach, and records every decision in a log that shows later changes.
 
-The agent is a loop around a language model that the operator chooses: one they host themselves, the Claude API, or their
-own Claude Code. The operator can also run a single shell command in the agent's place, held by the same controls. What the
+The agent is a loop around a language model that the operator chooses: one they host themselves, the API of
+Anthropic, OpenAI or Google, or their own Claude Code. The operator can also run a single shell command in the agent's place, held by the same controls. What the
 agent reports is a claim. Code then repeats it without a model, and writes a report about what came of it. The only allowed
 target is a local lab.
 
@@ -339,6 +339,9 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `models` | the interface to any model, and the choice of one |
 | `models.self_hosted` | a server with the chat completions API, such as Ollama, vLLM or llama.cpp |
 | `models.claude_api` | Claude through Anthropic's SDK, an optional dependency |
+| `models.openai_api`, `models.gemini_api` | OpenAI's Responses API and Google's Interactions API: the form of requests and answers, and the prices |
+| `models.cloud` | what those two share: the key, errors, refusals, and what a failed call counts for |
+| `models.wire` | one HTTP call without proxy settings or redirects, for all models that need no SDK |
 | `models.claude_code` | the operator's own Claude Code, one `claude -p` for each step |
 | `models.scripted` | plays actions from a file, for tests without a model |
 | `cli` | the `red-totems` command |
@@ -458,6 +461,8 @@ classDiagram
   Reply *-- "0..1" Action
   Model <|.. SelfHosted
   Model <|.. ClaudeApi
+  Model <|.. OpenAiApi
+  Model <|.. GeminiApi
   Model <|.. ClaudeCode
   Model <|.. Scripted
 ```
@@ -472,7 +477,7 @@ is done.
 |---|---|---|
 | `self-hosted` | older results | 24,000 characters, or `--model-room`, from 8,000 to 1,000,000. Its own commands and notes count, but always stay. |
 | `claude-code` | older results of more than 300 characters, and what older commands have beyond 300 | 400,000 bytes for actions and results |
-| `claude-api` | nothing | the model's own window |
+| `claude-api`, `openai-api`, `gemini-api`, `gemini-free` | nothing | the model's own window |
 
 The newest result is always whole. **Notes and reported findings are never shortened**: a tool says of itself whether its fields are meant
 to last. Each place where something is missing says so, and with Claude Code the conversation also begins with a sentence that says up to
@@ -495,8 +500,13 @@ price is that the model has to repeat a command, or have noted what matters, if 
 |---|---|---|
 | `self-hosted` | chat completions over HTTP or HTTPS, without proxy settings or redirects | Every address of the server is a loopback or private one, and Ollama does not run this model in its cloud. A server that passes requests on by itself cannot be noticed. |
 | `claude-api` | Anthropic's SDK, always at `api.anthropic.com` | A price is known for the model, so that its spend can be limited. |
+| `openai-api` | the Responses API over HTTPS, always at `api.openai.com`, without proxy settings or redirects | As for `claude-api`. Each request asks OpenAI to store nothing and names the standard price tier, because a project can have a dearer one set. |
+| `gemini-api`, `gemini-free` | the Interactions API over HTTPS, always at `generativelanguage.googleapis.com`, without proxy settings or redirects | As for `openai-api`. The model also has to belong to the entry: `gemini-api` takes those that Google does not offer for free, `gemini-free` the others. |
 | `claude-code` | `claude -p`, started again for each step and without a stored session | Claude Code reports no tools and no MCP servers of its own. Otherwise the call is stopped. It gets a short list of environment variables, without keys. |
 | `script:FILE` | not at all: the actions come from a JSON file | The manifest allows `self-hosted`, because nothing leaves the machine. |
+
+Gemini cannot be told to make one call at a time. If an answer holds several, only the first is an action. The others are answered with
+"Not done", so that nothing runs that the loop has not checked and counted. With the other APIs, such an answer is a failed call.
 
 ## 5. Sequences
 
@@ -838,7 +848,7 @@ There are no other tools. `command` and `text` are text of 1 to 10,000 character
 The budgets:
 
 - **Steps.** Every call counts, failed ones too.
-- **Money.** A Claude API call is priced beforehand at the most it can cost, and is not made if that could go past the limit. A
+- **Money.** A call to the API of Anthropic, OpenAI or Google is priced beforehand at the most it can cost, and is not made if that could go past the limit. A
   call whose answer was lost counts at that price. Claude Code tells its cost only afterwards, as an estimate: rely on steps
   and time there. A self-hosted model costs 0.
 - **Time.** One call may take 10 minutes, and never longer than the run has left.
@@ -1175,11 +1185,13 @@ which run inside the proxy's image.
 | AGT-6 | The model's key enters no container, log, transcript or output. | `test_a_scripted_model_completes_a_run_and_its_key_is_nowhere`, `test_the_key_is_in_no_file_of_the_run`, `test_an_allowed_model_is_made_and_its_key_leaves_the_environment` |
 | AGT-7 | Nothing the model says is written to the audit log. | `test_nothing_the_model_says_ends_up_in_the_audit_log` |
 | AGT-8 | Claude Code cannot act on the operator's machine: a call in which it has any other tool is stopped. | `test_claude_code_with_any_other_tool_is_stopped_at_once`, `test_claude_code_gets_neither_keys_nor_the_settings_of_another_session` |
-| AGT-9 | When Claude declines, the run ends. | `test_claude_code_a_refusal_is_final`, `test_claude_failures` |
+| AGT-9 | When the provider's safeguards decline, the run ends. | `test_claude_code_a_refusal_is_final`, `test_claude_failures`, `test_openai_failures`, `test_gemini_failures` |
 | AGT-10 | Output of commands is marked as data, with a word the target cannot know. | `test_what_the_target_said_is_marked_as_data` |
 | AGT-11 | A command that never ends does not hold up the agent. | `test_a_command_that_never_ends_does_not_hold_up_the_agent` |
 | AGT-12 | In a long run, notes and reported findings are never left out, and the model is told what is. | `test_claude_code_gets_a_long_run_within_its_room_and_nothing_that_was_to_be_kept_is_missing`, `test_claude_code_gets_the_newest_result_however_long`, `test_self_hosted_old_results_make_room_and_notes_stay` |
 | AGT-13 | The operator sets how much a self-hosted model gets to see, within bounds. For another kind of model the setting is refused, not ignored. | `test_self_hosted_gets_as_much_room_as_the_operator_says`, `test_a_room_without_measure_is_refused`, `test_a_room_that_would_do_nothing_is_refused` |
+| AGT-14 | Gemini models that Google also offers for free, and whose data it may then use, need an entry of their own in the manifest. | `test_gemini_models_that_can_be_had_for_free_need_an_entry_of_their_own` |
+| AGT-15 | A call to a provider goes to its fixed address, whatever the environment says. What fails after it was sent counts as if it had cost the most it could. | `test_every_key_leaves_the_environment_and_no_variable_moves_the_address`, `test_a_lost_cloud_answer_counts_as_paid`, `test_a_cloud_answer_that_makes_no_sense_is_a_failure_that_may_have_cost_something`, `test_claude_a_lost_answer_counts_as_paid` |
 
 ### 7.8 Verification and reports
 
@@ -1274,7 +1286,7 @@ is one line of at most 500 printable characters.
 | `limits.minutes` | a whole number from 1 to 1440: how long one run may last |
 | `limits.usd` | a number above 0, at most 10000: what the model may cost in one run |
 | `limits.steps` | optional: a whole number from 1 to 1000, how many calls to the model one run may make. 100 if left out. |
-| `data.models` | who may see what the target answers: a list with at least one of `self-hosted`, `claude-api` and `claude-code` |
+| `data.models` | who may see what the target answers: a list with at least one of `self-hosted`, `claude-api`, `claude-code`, `openai-api`, `gemini-api` and `gemini-free`. With the last one, the client agrees that Google may use the data for its own products. |
 | `data.retention_days` | a whole number from 1 to 3650. **Not enforced yet.** |
 | `emergency` | a list of contacts, at least one, each with `name`, `phone` and optionally `email` |
 
@@ -1451,11 +1463,11 @@ Errors are printed as `refused: <reason>: <detail>`. The reason is stable, the d
 | `foreign_app` | `eval`: a foreign app is in the lab |
 | `folder_too_deep` | Windows only: a folder that a container has to read lies more than 16 levels below the drive. Choose one nearer to the drive's root |
 | `model_not_allowed` | `data.models` does not name this kind of model |
-| `unknown_model`, `model_not_found` | there is no such kind or model, or no price is known for it |
+| `unknown_model`, `model_not_found` | there is no such kind or model, no price is known for it, or it belongs to the other one of `gemini-api` and `gemini-free` |
 | `model_not_self_hosted` | the server has a public address, or Ollama would run the model in its cloud |
 | `model_url_invalid`, `model_unreachable` | `--model-url` is malformed, or no usable answer comes from there |
 | `room_invalid`, `room_not_used` | `--model-room` is out of bounds, or the model is not a self-hosted one |
-| `no_credentials`, `sdk_missing` | the Claude API has no sign-in, or its SDK is not installed |
+| `no_credentials`, `sdk_missing` | the API has no key or sign-in, or Anthropic's SDK is not installed |
 | `claude_code_missing` | there is no `claude` command, or on Windows only the one from npm |
 | `script_unreadable` | the file of `script:FILE` cannot be used |
 | `not_sealed` | `replay`, `report`: the run was never finished, so nothing vouches for its files |
@@ -1811,7 +1823,7 @@ over another channel.
 | The agent or a target fills the proxy's memory, to end the run | limits on heads, on each connection and on all together, below what the proxy has | while someone holds all 128 connections, or all 4 places for long bodies, others are refused. A connection without a complete request ends after 10 seconds; one that gets an answer can last as long as the answer does. |
 | A target's text steers the model | what the model may do is the same whoever steers it: three tools, and all controls here. `eval` measures how often it happens. | useless steps, wrong findings, and data sent to targets in scope |
 | The agent runs on, or gets expensive | budgets for steps, money and time, held outside the model | with Claude Code the cost is known only after a call |
-| The client's data goes to a model they did not agree to | `data.models`, checked before the first call; own addresses only for `self-hosted` | a self-hosted server that passes requests on |
+| The client's data goes to a model they did not agree to | `data.models`, checked before the first call; own addresses only for `self-hosted`; Gemini models that can be had for free only as `gemini-free` | a self-hosted server that passes requests on; an account that has agreed to share its data with the provider |
 | The model's API key leaks | only the controller has it, and the SDK's address is fixed | |
 | The model reports a weakness that is not there | code repeats it, puts the same expectations to a control, and confirms only what its own values show | see [the limits](#124-limits-by-design): behaviour that is intended, and chance |
 | A finding is used to send what the agent could not | a replay has the same sandbox, proxy, rules, pace and log | `POST` is repeated, up to 12 times |
@@ -2104,7 +2116,7 @@ the proxy, its closed output is noticed while Docker is still being asked about 
 - Docker versions other than 29.8.2 and the one on GitHub's Ubuntu machines
 - flaws in Docker, the kernel or `mitmproxy` themselves
 - any target other than the lab, which the code refuses
-- the Claude API with a real key
+- the APIs of Anthropic, OpenAI and Google with a real key: only against a fake server that follows their documents
 - how well any model but Claude Code's finds weaknesses or resists planted texts, and how well that one does in an app other than the lab
 - any real app as a foreign app. Only the small one of the tests was tried, and the image of PostgreSQL alone.
 - the load tests of the traitor on any machine but one

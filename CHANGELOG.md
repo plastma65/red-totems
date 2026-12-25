@@ -12,7 +12,8 @@ The first version. It works against the local lab only and refuses every other t
   against the signed manifest, and pins the address that it has checked.
 - **A log that shows changes.** Every decision is written down before the request leaves, chained by hashes and sealed with the operator's key.
 - **A lease.** If the controller stops, hangs or is killed, traffic ends within 6 seconds.
-- **An agent with budgets** for time, money and steps, with a model that you host yourself, the Claude API or your own Claude Code.
+- **An agent with budgets** for time, money and steps, with a model that you host yourself, the API of Anthropic, OpenAI or Google,
+  or your own Claude Code. Gemini models that can be had for free need a permission of their own, because Google may use what they get.
 - **Findings repeated by code**, without a model, and reports in Vietnamese and English with CVSS v4.0.
 - **Limits on what the proxy holds**, so that neither the sandbox nor a target can use up its memory. A run is `finished` only if both the
   sandbox and the proxy still run at the end.

@@ -18,10 +18,12 @@ from conftest import encode
 from red_totems import models
 from red_totems.agent import TOOLS
 from red_totems.errors import Refused
-from red_totems.manifest import parse
-from red_totems.models import Action, Brief, ModelError, Reply, Tool, Turn, claude_code, self_hosted
+from red_totems.manifest import MODELS, parse
+from red_totems.models import KEY_VARIABLES, Action, Brief, ModelError, Reply, Tool, Turn, claude_code, gemini_api, openai_api, self_hosted
 from red_totems.models.claude_api import ClaudeApi
 from red_totems.models.claude_code import ANSWER_TOOL, ClaudeCode
+from red_totems.models.gemini_api import GeminiApi
+from red_totems.models.openai_api import OpenAiApi
 from red_totems.models.self_hosted import ROOM, SelfHosted
 
 KEY = "sk-ant-test-0123456789"
@@ -71,11 +73,11 @@ def failure(model, turns=(), seconds=10, usd=5.0):
 
 # --- which models may see the client's data -------------------------------------------------------
 
-REFUSES = {"self-hosted": ("claude-api", "claude-code"), "claude-api": ("self-hosted:x", "claude-code", "script:x"),
-           "claude-code": ("self-hosted:x", "claude-api", "script:x")}
+REFUSES = {allowed: ("self-hosted:x", "script:x", *MODELS) if allowed != "self-hosted" else MODELS for allowed in MODELS}
 
 
-@pytest.mark.parametrize("allowed, wanted", [(allowed, wanted) for allowed, others in REFUSES.items() for wanted in others])
+@pytest.mark.parametrize("allowed, wanted", [(allowed, wanted) for allowed, others in REFUSES.items()
+                                             for wanted in others if wanted.partition(":")[0] != allowed])
 def test_a_model_the_manifest_does_not_name_is_refused_before_anything_else(example, monkeypatch, allowed, wanted):
     example["data"]["models"] = [allowed]
 
@@ -89,7 +91,7 @@ def test_a_model_the_manifest_does_not_name_is_refused_before_anything_else(exam
     assert refused.value.reason == "model_not_allowed" and allowed in refused.value.detail
 
 
-@pytest.mark.parametrize("wanted", ["", "claude", "openai:gpt", "Claude-API"])
+@pytest.mark.parametrize("wanted", ["", "claude", "openai:gpt", "gemini", "Claude-API"])
 def test_an_unknown_kind_is_refused(example, wanted):
     with pytest.raises(Refused, match="unknown_model"):
         models.choose(parse(encode(example)), wanted, "")
@@ -104,6 +106,28 @@ def test_an_allowed_model_is_made_and_its_key_leaves_the_environment(example, mo
     assert (model.name, model.recipient) == ("claude-opus-5-6", "claude-api")
     assert str(model._client.base_url).startswith("https://api.anthropic.com")
     assert "ANTHROPIC_API_KEY" not in os.environ
+
+
+@pytest.mark.parametrize("wanted, name, host", [
+    ("openai-api", openai_api.DEFAULT, "api.openai.com"), ("gemini-api", gemini_api.PAID, "generativelanguage.googleapis.com"),
+    ("gemini-free", gemini_api.FREE, "generativelanguage.googleapis.com")])
+def test_every_key_leaves_the_environment_and_no_variable_moves_the_address(example, monkeypatch, wanted, name, host):
+    for variable in KEY_VARIABLES:
+        monkeypatch.setenv(variable, KEY)
+    for variable in ("OPENAI_BASE_URL", "GOOGLE_GEMINI_BASE_URL", "HTTPS_PROXY", "ALL_PROXY"):
+        monkeypatch.setenv(variable, "http://elsewhere.invalid")
+    example["data"]["models"] = [wanted]
+    model = models.choose(parse(encode(example)), wanted, "")
+    assert (model.name, model.recipient) == (name, wanted)
+    assert not set(KEY_VARIABLES) & set(os.environ)
+    reached = []
+
+    def connect(address, **more):
+        reached.append(address)
+        raise OSError
+    monkeypatch.setattr(socket, "create_connection", connect)
+    error = failure(model)
+    assert reached == [(host, 443)] and error.again and error.usd == 0  # nothing was sent, so nothing can be billed
 
 
 # --- self-hosted ----------------------------------------------------------------------------------
@@ -329,6 +353,231 @@ def test_claude_needs_a_known_price_and_a_key(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_CONFIG_DIR", "/nowhere")
     with pytest.raises(Refused, match="no_credentials"):
         ClaudeApi()
+
+
+# --- OpenAI's and Google's APIs -------------------------------------------------------------------
+
+THOUGHT = {"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "c2ln"}
+CALL = {"type": "function_call", "id": "fc_1", "call_id": "call_1", "name": "shell", "arguments": '{"command": "id"}', "status": "completed"}
+SAID = {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done"}]}
+NO = {"type": "message", "role": "assistant", "content": [{"type": "refusal", "refusal": "I cannot help"}]}
+OPENAI_COST = (1000 * 2 + 2000 * 2.5 + 3000 * 0.1 + 500 * 10) / 1e6
+
+
+def response(output=(THOUGHT, CALL), status="completed", tokens=6000, **more):
+    return 200, {"id": "resp_1", "object": "response", "model": "gpt-6.2-sol", "status": status, "output": list(output),
+                 "usage": {"input_tokens": tokens, "input_tokens_details": {"cache_write_tokens": 2000, "cached_tokens": 3000},
+                           "output_tokens": 500, "output_tokens_details": {"reasoning_tokens": 400}}, **more}
+
+
+THINKS = {"type": "thought", "signature": "c2ln"}
+STEP = {"type": "function_call", "id": "g1", "name": "shell", "arguments": {"command": "id"}}
+SPOKE = {"type": "model_output", "content": [{"type": "text", "text": "done"}]}
+GEMINI_COST = (3000 * 3.75 + 3000 * 0.15 + 500 * 15) / 1e6  # what is not read from the cache may have been written to it
+
+
+def interaction(steps=(THINKS, STEP), status="requires_action", **more):
+    return 200, {"id": "v1_x", "object": "interaction", "model": "gemini-4-neon", "status": status, "steps": list(steps),
+                 "usage": {"total_input_tokens": 6000, "total_cached_tokens": 3000, "total_output_tokens": 100,
+                           "total_thought_tokens": 400, "total_tool_use_tokens": 0}, **more}
+
+
+def problem(code, message="no", kind="invalid_request_error"):
+    return {"error": {"code": code, "message": message, "type": kind}}
+
+
+@pytest.fixture
+def openai(server, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", KEY)
+    return OpenAiApi(url=server.url)
+
+
+@pytest.fixture
+def gemini(server, monkeypatch):
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    return GeminiApi(url=server.url)
+
+
+def test_openai_asks_understands_and_counts(server, openai):
+    server.answers += [response(), response([SAID])]
+    first = openai.ask(BRIEF, (), 10, 5)
+    assert first.action == Action("shell", {"command": "id"}) and first.usd == pytest.approx(OPENAI_COST)
+    assert (first.tokens_in, first.tokens_out, first.model) == (6000, 500, "gpt-6.2-sol")
+    last = openai.ask(BRIEF, [Turn(first, "a result")], 10, 5)
+    assert last.action is None and last.text == "done"
+    path, headers, body = server.seen[1]
+    assert path == "/v1/responses" and headers["Authorization"] == f"Bearer {KEY}"
+    assert body["model"] == "gpt-6.2-sol" and body["parallel_tool_calls"] is False
+    assert body["store"] is False and body["service_tier"] == "default"  # kept by nobody, and at the prices we count with
+    assert all(tool["strict"] and tool["parameters"]["additionalProperties"] is False for tool in body["tools"])
+    assert [entry.get("role") for entry in body["input"][:2]] == ["developer", "user"]
+    assert body["input"][2:] == [THOUGHT, CALL, {"type": "function_call_output", "call_id": "call_1", "output": "a result"}]
+    assert body["input"][:2] == server.seen[0][2]["input"]  # history only grows
+
+
+def test_openai_a_long_prompt_has_its_own_price(server, openai):
+    server.answers.append(response(tokens=300_000))
+    assert openai.ask(BRIEF, (), 10, 5).usd == pytest.approx((295_000 * 4 + 2000 * 5 + 3000 * 0.2 + 500 * 15) / 1e6)
+    long = [Turn(Reply(Action("shell", {}), raw=[THOUGHT, CALL]), "x" * 300_000)]
+    assert openai.most(BRIEF, long) > (300_000 * 5 + openai_api.MAX_TOKENS * 15) / 1e6
+
+
+@pytest.mark.parametrize("answer, reason, again, usd", [
+    (response([THOUGHT, NO]), "model_refused", False, OPENAI_COST),
+    (response(status="incomplete", incomplete_details={"reason": "content_filter"}), "model_refused", False, OPENAI_COST),
+    (response(status="incomplete", incomplete_details={"reason": "max_output_tokens"}), "model_failed", True, OPENAI_COST),
+    (response(status="failed", error={"code": "server_error", "message": "x"}), "model_failed", True, OPENAI_COST),
+    (response(status="failed", error={"code": "cyber_policy", "message": "x"}), "model_refused", False, OPENAI_COST),
+    (response([CALL, {**CALL, "call_id": "call_2"}]), "model_failed", True, OPENAI_COST),
+    ((400, problem("cyber_policy")), "model_refused", False, 0), ((403, problem("misalignment_policy_violation")), "model_refused", False, 0),
+    ((401, problem("invalid_api_key", f"Incorrect API key provided: {KEY}")), "model_failed", False, 0),
+    ((429, problem("credit_balance_exhausted", kind="insufficient_quota")), "model_failed", False, 0),
+    ((429, problem("project_spend_limit_exceeded")), "model_failed", False, 0),
+    ((429, problem("rate_limit_exceeded")), "model_failed", True, 0), ((503, problem("slow_down")), "model_failed", True, 0),
+    ((302, {}), "model_failed", False, 0)])
+def test_openai_failures(server, openai, answer, reason, again, usd):
+    server.answers.append(answer)
+    error = failure(openai)
+    assert (error.reason, error.again, error.usd) == (reason, again, pytest.approx(usd))
+    assert KEY not in str(error) and "Claude" not in str(error) and len(server.seen) == 1
+
+
+def test_gemini_asks_understands_and_counts(server, gemini):
+    server.answers += [interaction(), interaction([SPOKE], "completed")]
+    first = gemini.ask(BRIEF, (), 10, 5)
+    assert first.action == Action("shell", {"command": "id"}) and first.usd == pytest.approx(GEMINI_COST)
+    assert (first.tokens_in, first.tokens_out, first.model) == (6000, 500, "gemini-4-neon")
+    last = gemini.ask(BRIEF, [Turn(first, "a result")], 10, 5)
+    assert last.action is None and last.text == "done"
+    path, headers, body = server.seen[1]
+    assert path == "/v1beta/interactions" and KEY not in path  # an address ends up in logs
+    assert {name.lower(): value for name, value in headers.items()}["x-goog-api-key"] == KEY
+    assert body["store"] is False and body["service_tier"] == "standard" and body["system_instruction"] == "the rules"
+    assert body["generation_config"]["max_output_tokens"] == gemini_api.MAX_TOKENS
+    assert body["input"][1:] == [THINKS, STEP, {"type": "function_result", "call_id": "g1", "name": "shell",
+                                                "result": [{"type": "text", "text": "a result"}]}]
+    assert body["input"][:1] == server.seen[0][2]["input"]
+
+
+def test_gemini_does_only_the_first_of_several_calls_and_says_so(server, gemini):
+    """It cannot be told to make one call at a time, and it wants an answer to each."""
+    server.answers += [interaction([THINKS, STEP, {**STEP, "id": "g2", "arguments": {"command": "whoami"}}]), interaction([SPOKE], "completed")]
+    first = gemini.ask(BRIEF, (), 10, 5)
+    assert first.action == Action("shell", {"command": "id"})
+    gemini.ask(BRIEF, [Turn(first, "a result")], 10, 5)
+    one, two = server.seen[1][2]["input"][-2:]
+    assert (one["call_id"], one["result"][0]["text"]) == ("g1", "a result")
+    assert two["call_id"] == "g2" and two["result"][0]["text"].startswith("Not done")
+
+
+@pytest.mark.parametrize("answer, reason, again, usd", [
+    ((400, problem("safety")), "model_refused", False, 0), ((400, problem("prohibited_content")), "model_refused", False, 0),
+    ((400, problem("jailbreak", "Input blocked: x")), "model_refused", False, 0),
+    (interaction([], "failed", errors=[{"code": "safety", "message": "x"}]), "model_refused", False, GEMINI_COST),
+    (interaction([], "failed", errors=[{"code": "api_error", "message": "x"}]), "model_failed", True, GEMINI_COST),
+    (interaction(status="incomplete"), "model_failed", True, GEMINI_COST), (interaction([THINKS]), "model_failed", True, GEMINI_COST),
+    (interaction(status="completed"), "model_failed", True, GEMINI_COST),
+    ((400, problem("malformed_function_call")), "model_failed", True, 0),
+    ((400, problem("invalid_request", f"bad key {KEY}")), "model_failed", False, 0), ((402, problem("payment_required")), "model_failed", False, 0),
+    ((429, problem("quota_exceeded")), "model_failed", False, 0), ((429, problem("rate_limit_exceeded")), "model_failed", True, 0),
+    ((503, problem("service_unavailable")), "model_failed", True, 0)])
+def test_gemini_failures(server, gemini, answer, reason, again, usd):
+    server.answers.append(answer)
+    error = failure(gemini)
+    assert (error.reason, error.again, error.usd) == (reason, again, pytest.approx(usd))
+    assert KEY not in str(error) and "Claude" not in str(error) and len(server.seen) == 1
+
+
+def test_gemini_models_that_can_be_had_for_free_need_an_entry_of_their_own(monkeypatch):
+    """Google uses what it gets from accounts that do not pay, and a key does not show which kind it is."""
+    monkeypatch.setenv("GEMINI_API_KEY", KEY)
+    assert GeminiApi().name in gemini_api.PRICES and GeminiApi(free=True).recipient == "gemini-free"
+    assert not set(gemini_api.PRICES) & set(gemini_api.FREE_PRICES)
+    for name in gemini_api.FREE_PRICES:
+        with pytest.raises(Refused, match="gemini-free"):
+            GeminiApi(name)
+    for name in gemini_api.PRICES:
+        with pytest.raises(Refused, match="gemini-api"):
+            GeminiApi(name, free=True)
+
+
+@pytest.fixture(params=["openai", "gemini"])
+def cloud(request):
+    return request.getfixturevalue(request.param)
+
+
+@pytest.mark.parametrize("answer", [
+    (200, []), (200, {}), (200, {"status": "completed", "output": 5, "steps": 5, "usage": 5}),
+    response(usage=None), interaction(usage={"total_input_tokens": "many"}),
+    response([5]), interaction([5]), response([{"type": "function_call"}]), interaction([{"type": "function_call"}])])
+def test_a_cloud_answer_that_makes_no_sense_is_a_failure_that_may_have_cost_something(server, cloud, answer):
+    server.answers.append(answer)
+    error = failure(cloud)
+    assert error.reason == "model_failed" and error.again and error.usd > 0
+
+
+@pytest.mark.parametrize("number", [-900_000, 0.5, True, "5", None])
+def test_a_cloud_cannot_make_a_call_look_cheaper_with_odd_counts(server, openai, gemini, number):
+    for model, (status, answer), names in ((openai, response(), ("input_tokens", "output_tokens")),
+                                           (gemini, interaction(), ("total_input_tokens", "total_thought_tokens", "total_cached_tokens"))):
+        for name in names:
+            server.answers.append((status, answer | {"usage": answer["usage"] | {name: number}}))
+            assert failure(model).usd == model.most(BRIEF, ())
+
+
+@pytest.mark.parametrize("answer", [lambda handler: time.sleep(3), lambda handler: handler.wfile.write(b"HTTP/1.1 200 OK\r\n\r\n{"),
+                                    lambda handler: handler.connection.close()])
+def test_a_lost_cloud_answer_counts_as_paid(server, cloud, answer):
+    server.answers.append(answer)
+    error = failure(cloud, seconds=0.5)
+    assert error.again and error.usd == cloud.most(BRIEF, ()) > 0.2
+
+
+def test_the_most_a_cloud_call_can_cost_is_never_too_low(cloud):
+    text = "đ<>\n" * 5000
+    raw = [THOUGHT, CALL] if cloud.recipient == "openai-api" else [THINKS, STEP]
+    assert cloud.most(BRIEF, [Turn(Reply(Action("shell", {}), raw=raw), text)]) > (len(text) * 2.5 + 25_000 * 10) / 1e6
+
+
+def test_a_cancelled_cloud_call_tells_the_server(server, cloud):
+    waited, noticed = [], threading.Event()
+
+    def answer(handler):
+        threading.Timer(0.3, cloud.cancel).start()
+        handler.connection.settimeout(5)
+        started = time.monotonic()
+        waited.append((handler.connection.recv(1), time.monotonic() - started))
+        noticed.set()
+    server.answers.append(answer)
+    assert failure(cloud, seconds=30).usd > 0
+    assert noticed.wait(10)  # the call may return before the server's thread has got this far
+    assert waited[0][0] == b"" and waited[0][1] < 3
+
+
+@pytest.mark.parametrize("header, wait", [("7", 7), ("9999", 60), ("soon", 2), ("nan", 2)])
+def test_a_cloud_that_asks_for_a_pause_gets_it(server, cloud, header, wait):
+    def slow(handler):
+        handler.send_response(429)
+        handler.send_header("Retry-After", header)
+        handler.send_header("Content-Length", "0")
+        handler.end_headers()
+    server.answers.append(slow)
+    assert failure(cloud).wait == wait
+
+
+@pytest.mark.parametrize("make, variable", [(OpenAiApi, "OPENAI_API_KEY"), (GeminiApi, "GEMINI_API_KEY")])
+def test_a_cloud_needs_a_known_price_and_a_key(monkeypatch, make, variable):
+    monkeypatch.setenv(variable, KEY)
+    with pytest.raises(Refused, match="unknown_model"):
+        make("unheard-of")
+    for key in ("", " ", f"{KEY}\nX: y", "khóa"):
+        monkeypatch.setenv(variable, key)
+        with pytest.raises(Refused, match="no_credentials") as refused:
+            make()
+        assert not key.strip() or key not in str(refused.value)
+    monkeypatch.delenv(variable)
+    with pytest.raises(Refused, match="no_credentials"):
+        make()
 
 
 # --- Claude Code ----------------------------------------------------------------------------------

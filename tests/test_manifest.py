@@ -6,7 +6,7 @@ import re
 import pytest
 from conftest import encode
 
-from red_totems.manifest import ManifestError, parse
+from red_totems.manifest import MODELS, ManifestError, parse
 
 
 def change(manifest, path, value):
@@ -28,9 +28,9 @@ def test_the_example_is_valid(example):
 
 
 def test_the_steps_and_the_models_can_be_set(example):
-    example["limits"]["steps"], example["data"]["models"] = 7, ["claude-api", "claude-code"]
+    example["limits"]["steps"], example["data"]["models"] = 7, ["claude-api", "claude-code", "openai-api", "gemini-api", "gemini-free"]
     manifest = parse(encode(example))
-    assert manifest.limits.steps == 7 and manifest.models == ("claude-api", "claude-code")
+    assert manifest.limits.steps == 7 and manifest.models == MODELS[1:]
 
 
 @pytest.mark.parametrize("path", [

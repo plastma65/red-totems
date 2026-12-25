@@ -23,9 +23,11 @@ SCHEMA = "engagement/1"
 MAX_BYTES = 1 << 20
 MAX_DURATION = timedelta(days=366)
 DAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-# Who may see the client's data while a model works on it. Two entries for Claude, because the terms differ: `claude-api`
-# is an API account, `claude-code` the operator's own Claude Code with whatever account it is signed in to.
-SELF_HOSTED, CLAUDE_API, CLAUDE_CODE = MODELS = ("self-hosted", "claude-api", "claude-code")
+# Who may see the client's data while a model works on it. Two entries for one company where its terms differ: `claude-api`
+# is an API account, `claude-code` the operator's own Claude Code with whatever account it is signed in to. `gemini-free` is
+# for models that Google offers for free as well, and then it may use what it gets for its own products.
+SELF_HOSTED, CLAUDE_API, CLAUDE_CODE, OPENAI_API, GEMINI_API, GEMINI_FREE = MODELS = (
+    "self-hosted", "claude-api", "claude-code", "openai-api", "gemini-api", "gemini-free")
 DEFAULT_STEPS = 100
 
 KEY_ID = re.compile(r"sha256:[0-9a-f]{64}")

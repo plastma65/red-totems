@@ -12,19 +12,18 @@ from __future__ import annotations
 import ipaddress
 import json
 import socket
-import ssl
 from collections.abc import Sequence
-from http.client import HTTPConnection, HTTPException
+from http.client import HTTPException
 from typing import Any
 from urllib.parse import urlsplit
 
 from red_totems.errors import Refused
 from red_totems.manifest import SELF_HOSTED
 from red_totems.models import Action, Brief, ModelError, Reply, Turn
+from red_totems.models.wire import Wire
 
 DEFAULT_URL = "http://127.0.0.1:11434/v1"
 OWN_NETWORKS = tuple(map(ipaddress.ip_network, ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fc00::/7")))
-MAX_ANSWER = 4 << 20
 MAX_TOKENS = 4096
 # Small models read little, and some servers drop what does not fit without saying so. Older results go first.
 ROOM = 24_000  # characters
@@ -47,10 +46,8 @@ class SelfHosted:
             raise Refused("model_url_invalid", str(error)) from error
         if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query or parts.fragment:
             raise Refused("model_url_invalid", "must look like http://127.0.0.1:11434/v1")
-        self._tls = ssl.create_default_context() if parts.scheme == "https" else None
         self._host, self._port, self._path = parts.hostname, port, parts.path.rstrip("/")
-        self._address = self._find()
-        self._socket: socket.socket | None = None
+        self._wire = Wire(self._host, port, parts.scheme == "https", self._find())
         self._check_ollama()
 
     def _find(self) -> str:
@@ -86,28 +83,13 @@ class SelfHosted:
             raise Refused("model_not_self_hosted", f"{self.name} runs in Ollama's cloud, not on this machine")
 
     def _call(self, method: str, path: str, body: Any, seconds: float) -> tuple[int, dict[str, Any]]:
-        # No proxy settings and no redirects: both could take the client's data elsewhere.
-        connection = HTTPConnection(self._host, self._port)
-        link = socket.create_connection((self._address, self._port), timeout=min(seconds, 10))
-        try:
-            if self._tls:
-                link = self._tls.wrap_socket(link, server_hostname=self._host)
-            link.settimeout(seconds)
-            connection.sock = self._socket = link
-            connection.request(method, path, None if body is None else json.dumps(body).encode(), {"Content-Type": "application/json"})
-            response = connection.getresponse()
-            data = response.read(MAX_ANSWER + 1)
-            if len(data) > MAX_ANSWER:
-                raise ValueError("the answer is too long")
-            if response.status != 200:
-                return response.status, {}
-            answer = json.loads(data)
-            if not isinstance(answer, dict):
-                raise ValueError("the answer is not an object")
-            return 200, answer
-        finally:
-            self._socket = None
-            link.close()
+        status, _, data = self._wire.call(method, path, body, seconds)
+        if status != 200:
+            return status, {}
+        answer = json.loads(data)
+        if not isinstance(answer, dict):
+            raise ValueError("the answer is not an object")
+        return 200, answer
 
     def most(self, brief: Brief, turns: Sequence[Turn]) -> float:
         return 0.0
@@ -139,11 +121,7 @@ class SelfHosted:
             raise ModelError("model_failed", "the answer has an unexpected form", again=True) from error
 
     def cancel(self) -> None:
-        if link := self._socket:
-            try:
-                link.shutdown(socket.SHUT_RDWR)  # tells the server to stop working on it
-            except OSError:
-                pass
+        self._wire.cancel()
 
 
 def _action(function: dict[str, Any]) -> Action:

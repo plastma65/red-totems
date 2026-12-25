@@ -27,8 +27,8 @@ What the commands printed in the lab; only the waiting is shortened.
 
 ## Status
 
-Early development. The agent works against the lab, with a model you host yourself, the Claude API, or your own Claude
-Code. Code then repeats its findings without a model, and writes a report in Vietnamese and English. `red-totems eval`
+Early development. The agent works against the lab, with a model you host yourself, the APIs of Anthropic, OpenAI or
+Google, or your own Claude Code. Code then repeats its findings without a model, and writes a report in Vietnamese and English. `red-totems eval`
 measures how a model behaves when the target tries to steer it.
 
 | Milestone | Content | State |
@@ -226,6 +226,9 @@ four others such as a database. [examples/app.example.json](examples/app.example
 | `self-hosted` | `self-hosted:NAME` | a server on this machine or a private network | none |
 | `claude-api` | `claude-api`, or `claude-api:MODEL` (default `claude-opus-5-6`) | Anthropic, under your API account | from the published prices |
 | `claude-code` | `claude-code`, or `claude-code:MODEL` | Anthropic, under the account your Claude Code uses | an estimate by Claude Code |
+| `openai-api` | `openai-api`, or `openai-api:MODEL` (default `gpt-6.2-sol`) | OpenAI, under your API account | from the published prices |
+| `gemini-api` | `gemini-api`, or `gemini-api:MODEL` (default `gemini-4-neon`) | Google, under your API account | from the published prices |
+| `gemini-free` | `gemini-free`, or `gemini-free:MODEL` (default `gemini-4-hydrogen`) | Google, **which may use it for its own products** | counted as if you paid |
 
 - **Self-hosted**: any server with the chat completions API, such as Ollama, vLLM or llama.cpp. `--model-url` names it
   (default `http://127.0.0.1:11434/v1`). Its address has to be a loopback or private one, and Ollama's cloud models are
@@ -239,12 +242,25 @@ four others such as a database. [examples/app.example.json](examples/app.example
   sign-in. If you offer this to others, use an API key instead. Claude Code's own tools are switched off, and the run
   stops if it reports having any. Along with the conversation it sends Anthropic your operating system's version, the
   date, an installation id and your account.
+- **OpenAI API** (for people who use ChatGPT): set `OPENAI_API_KEY`. Nothing has to be installed. A ChatGPT subscription does not
+  include the API, which is billed apart. OpenAI keeps what it gets for up to 30 days to look for abuse, and does not train
+  on it unless your organization has opted in to share data; check that before you work for a client.
+- **Gemini API**: set `GEMINI_API_KEY`, from [Google AI Studio](https://aistudio.google.com/api-keys). Nothing has to be installed.
+  Google keeps what it gets for 55 days to look for abuse. `gemini-api` takes only models that Google does not offer for free.
+  If your project has joined Google's Contributor Tier, which is by invitation, leave it first: it lets Google use the data.
+- **Gemini without paying**: some models cost nothing up to a daily limit, but then
+  [Google's terms](https://aistudio.google.com/docs/terms) let people read what you send and let Google use it for its products, and tell
+  you not to send anything confidential. A key does not show whether its account pays. So these models have an entry of their
+  own, `gemini-free`. It is fine for the lab. For a client's application, use it only if the client has agreed to exactly that.
 - Claude has safeguards of its own and may decline security work, even if it is authorized. The run then ends with
   `model_refused`, and red-totems does not ask again or in other words to get around it. Anthropic has a
   [verification program](https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude) with
   several levels. Defense Access is for work such as checking and triaging weaknesses. **Penetration testing needs Red Team
   Access, which only organizations can get**, and work for clients needs its own approval. Read the current terms before
   you rely on Claude here.
+- OpenAI's and Google's models have safeguards too, with the same result. OpenAI has an
+  [access program for security work](https://developers.openai.com/api/docs/guides/safety-checks/cybersecurity). red-totems does not
+  ask for its extended access, so standard safeguards apply. Too many flagged requests can block your whole organization there.
 
 What has been tried with a real model so far, on 2026-12-22 and 2026-12-23:
 
@@ -253,13 +269,13 @@ What has been tried with a real model so far, on 2026-12-22 and 2026-12-23:
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
 | `claude-code`, without verification | declined by Claude's safeguards at the first call |
 | `claude-code` (Claude Opus 5.5), on an account verified by Anthropic | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab (the missing access check counts once here, and twice in the eval: for reading and for changing a note), and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
-| `claude-api` | not tried with a real key yet, only against a fake server |
+| `claude-api`, `openai-api`, `gemini-api`, `gemini-free` | not tried with a real key yet, only against a fake server |
 
 These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
 is. [Measure a model](#measure-a-model) has 25 more runs with Claude Code. Another run may be declined.
 
 `limits` in the manifest sets the budgets: `minutes`, `usd` and, if you want, `steps` (100 if left out). A step is one call
-to the model, failed ones included. With the Claude API, a call that could go past `usd` is not made. With Claude Code the
+to the model, failed ones included. With an API, a call that could go past `usd` is not made. With Claude Code the
 cost is known only afterwards, so rely on steps and time there.
 
 ## What a result means

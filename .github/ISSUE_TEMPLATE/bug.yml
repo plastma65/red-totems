@@ -43,4 +43,4 @@ body:
     id: model
     attributes:
       label: Model, if one was used
-      placeholder: self-hosted (qwen3 with Ollama), claude-api, claude-code
+      placeholder: self-hosted (qwen3 with Ollama), claude-api, claude-code, openai-api, gemini-api

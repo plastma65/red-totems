@@ -109,8 +109,8 @@ kèm chứng minh quyền kiểm soát tên miền.
 - `engagement.json.sig` holds an Ed25519 signature over `"engagement/1\n"` followed by the file's bytes.
 - Unknown fields are errors: a misspelt limit must not be ignored.
 - Hosts are exact names or addresses. There are no wildcards in v0.1.
-- `data.models` lists the kinds of model that may see the client's data: `self-hosted`, `claude-api`, `claude-code`. The two
-  for Claude are separate because their accounts and terms differ. Any other word is an error.
+- `data.models` lists the kinds of model that may see the client's data: `self-hosted`, `claude-api`, `claude-code`,
+  `openai-api`, `gemini-api`, `gemini-free`. One company has two where its accounts and terms differ. Any other word is an error.
 - `limits.steps` is optional: the most calls to a model in one run, 100 if left out.
 - With `addresses`, only those ranges are reachable. Private and loopback addresses need an entry that names a private
   range; a wide one such as `0.0.0.0/0` does not count. Link-local and cloud metadata addresses are always refused.
@@ -195,7 +195,7 @@ Settled while building it:
 Settled while building it:
 - Four models behind one interface (`models/`): a script for tests, self-hosted servers through the chat completions API,
   the Claude API through its SDK, and the operator's own Claude Code with one `claude -p` call for each step. The loop,
-  the tools and the budgets are our own code for all four.
+  the tools and the budgets are our own code for all four. On 2026-12-25 the APIs of OpenAI and Google joined them, without an SDK.
 - The manifest is asked before a model is contacted, and again when the agent is made (`model_not_allowed`). "Self-hosted"
   means a loopback or private address, pinned after one lookup, and no model that Ollama runs in its cloud.
 - A step is one call to a model, failed ones included. Before a call its highest possible cost has to fit in what is left;
@@ -358,3 +358,4 @@ Open before step 3:
 | Ngày phát hành v0.1 | 2027-01-01, chưa có phần so sánh; lùi ngày nếu một lớp bảo vệ còn lỗi | đã chốt 2026-12-24 |
 | Tham gia bug bounty hay không, và chương trình nào | chưa, chỉ là hướng đi | sau M6 |
 | Model cho M3 | self-hosted (Ollama), Claude API và Claude Code của chính người dùng | đã chốt 2026-12-22 |
+| API của OpenAI và Gemini | có trong v0.1; Gemini miễn phí là một mục riêng vì Google được dùng dữ liệu | đã chốt 2026-12-25 |

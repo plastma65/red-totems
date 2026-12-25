@@ -15,10 +15,11 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from red_totems.errors import Refused
-from red_totems.manifest import CLAUDE_API, CLAUDE_CODE, SELF_HOSTED, Manifest
+from red_totems.manifest import CLAUDE_API, CLAUDE_CODE, GEMINI_FREE, MODELS, OPENAI_API, SELF_HOSTED, Manifest
 
 SCRIPT = "script"
-KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
+KEY_VARIABLES = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+CLAUDE_ADVICE = "https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude"
 
 
 @dataclass(frozen=True)
@@ -80,10 +81,10 @@ class ModelError(Exception):
         self.reason, self.detail, self.again, self.usd, self.wait = reason, detail, again, usd, wait
 
 
-def declined(what: str, usd: float) -> ModelError:
-    """Claude's own safeguards said no. Asking again, or in other words, is not this program's business."""
-    return ModelError("model_refused", f"Claude declined to go on ({what}). Approved security work may need Anthropic's verification: "
-                      "https://support.claude.com/en/articles/14604842-real-time-cyber-safeguards-on-claude", usd=usd)
+def declined(what: str, usd: float, who: str = "Claude", advice: str = CLAUDE_ADVICE) -> ModelError:
+    """The provider's own safeguards said no. Asking again, or in other words, is not this program's business."""
+    return ModelError("model_refused", f"{who} declined to go on ({what}). Approved security work may need the provider's "
+                      f"verification: {advice}", usd=usd)
 
 
 class Model(Protocol):
@@ -109,8 +110,8 @@ def check_recipient(manifest: Manifest, recipient: str) -> None:
 def choose(manifest: Manifest, wanted: str, url: str, room: int | None = None) -> Model:
     """The model that `wanted` names, as KIND or KIND:NAME. Asks the manifest before anything else."""
     kind, _, name = wanted.partition(":")
-    if kind not in (SELF_HOSTED, CLAUDE_API, CLAUDE_CODE, SCRIPT):
-        raise Refused("unknown_model", f"{kind!r} is not one of {SELF_HOSTED}, {CLAUDE_API}, {CLAUDE_CODE}")
+    if kind not in (*MODELS, SCRIPT):
+        raise Refused("unknown_model", f"{kind!r} is not one of {', '.join(MODELS)}")
     check_recipient(manifest, SELF_HOSTED if kind == SCRIPT else kind)
     if room is not None and kind != SELF_HOSTED:  # a setting that does nothing would only look like one
         raise Refused("room_not_used", f"only {SELF_HOSTED} models take a room for older results, and not {kind}")
@@ -124,8 +125,14 @@ def choose(manifest: Manifest, wanted: str, url: str, room: int | None = None) -
         if kind == CLAUDE_CODE:
             from red_totems.models.claude_code import ClaudeCode
             return ClaudeCode(name)
-        from red_totems.models.claude_api import ClaudeApi
-        return ClaudeApi(name)
+        if kind == CLAUDE_API:
+            from red_totems.models.claude_api import ClaudeApi
+            return ClaudeApi(name)
+        if kind == OPENAI_API:
+            from red_totems.models.openai_api import OpenAiApi
+            return OpenAiApi(name)
+        from red_totems.models.gemini_api import GeminiApi
+        return GeminiApi(name, free=kind == GEMINI_FREE)
     finally:  # only the client object keeps the key; no program started later inherits it
         for variable in KEY_VARIABLES:
             os.environ.pop(variable, None)

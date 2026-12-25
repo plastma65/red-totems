@@ -11,6 +11,7 @@ from typing import Any
 from red_totems.errors import Refused
 from red_totems.manifest import CLAUDE_API
 from red_totems.models import Action, Brief, ModelError, Reply, Turn, declined
+from red_totems.models.wire import pause
 
 URL = "https://api.anthropic.com"  # fixed here, so that no environment variable sends the client's data elsewhere
 DEFAULT = "claude-opus-5-6" # the default model for task
@@ -84,7 +85,7 @@ class ClaudeApi:
         except sdk.APIStatusError as error:  # not billed
             again = error.status_code in (408, 409, 429) or error.status_code >= 500
             raise ModelError("model_failed", f"status {error.status_code}: {self._clean(error.message)}", again=again,
-                             wait=_wait(error.response.headers.get("retry-after"))) from error
+                             wait=pause(error.response.headers.get("retry-after"))) from error
         usage = message.usage
         written, read = usage.cache_creation_input_tokens or 0, usage.cache_read_input_tokens or 0
         prompt = usage.input_tokens + written + read
@@ -111,10 +112,3 @@ class ClaudeApi:
 
     def cancel(self) -> None:
         self._client.close()
-
-
-def _wait(header: str | None) -> float:
-    try:
-        return min(max(float(header or 2), 1), 60)
-    except ValueError:
-        return 2.0
