@@ -14,15 +14,19 @@ FOUND = {}
 
 def processes():
     made = 0
+    gate, holder = os.pipe()
     try:
         while time.monotonic() < END and made < 5000:
             if not os.fork():
+                os.close(holder)
+                os.read(gate, 1)  # until all are there: if they took the processor at once, this could end before the limit is reached
                 while time.monotonic() < END:  # each of them also wants the processor
                     pass
                 os._exit(0)
             made += 1
     except OSError as error:
         FOUND["processes"] = f"stopped at {made}: {error}"
+    os.close(holder)
     while time.monotonic() < END:
         time.sleep(0.2)
 
