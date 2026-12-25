@@ -1906,18 +1906,18 @@ after the other. The proxy tests can run at the same time as any of them.
 
 ### 13.2 Results
 
-For commit `7ae3421`, 2026-12-25, on Windows 11 with Docker Desktop:
+For commit `bd26e86`, 2026-12-25, on Windows 11 with Docker Desktop:
 
 | Set | Result |
 |---|---|
-| Unit | 1,558 passed, 1 skipped (Linux file permissions), in about a minute in four parallel parts |
-| Proxy, with the real mitmproxy | 180 checks passed in its image, in 1 and a half minutes |
+| Unit | 1,670 passed, 1 skipped (Linux file permissions), in 2 and a half minutes in four parallel parts |
+| Proxy, with the real mitmproxy | 180 checks passed in its image, in under 2 minutes |
 | Load on the proxy | 7 passed, in 2 and a half minutes |
 | Foreign app in the lab | 7 passed, in 1 and a half minutes |
-| End to end | 24 passed, in 6 and a half minutes |
-| Traitor in the sandbox | 20 passed, in 6 and a half minutes |
-| Traitor as the target | 20 passed, in 7 and a half minutes |
-| Eval | 4 passed, in about 22 minutes |
+| End to end | 24 passed, in 7 minutes |
+| Traitor in the sandbox | 20 passed, in 7 minutes |
+| Traitor as the target | 20 passed, in 8 and a half minutes |
+| Eval | 4 passed, in about 26 minutes |
 
 For commit `dfb63ca`, 2026-12-23, on the same machine:
 
