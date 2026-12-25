@@ -1894,13 +1894,12 @@ after the other. The proxy tests can run at the same time as any of them.
 
 ### 13.2 Results
 
-For commit `9e9cc74`, 2026-12-25, on Windows 11 with Docker Desktop. The proxy's set ran on that commit; the other sets with Docker ran on `d3bb339`,
-which differs only in one test of the proxy.
+For commit `7ae3421`, 2026-12-25, on Windows 11 with Docker Desktop:
 
 | Set | Result |
 |---|---|
 | Unit | 1,558 passed, 1 skipped (Linux file permissions), in about a minute in four parallel parts |
-| Proxy, with the real mitmproxy | 177 checks passed in its image, 82 seconds |
+| Proxy, with the real mitmproxy | 180 checks passed in its image, in 1 and a half minutes |
 | Load on the proxy | 7 passed, in 2 and a half minutes |
 | Foreign app in the lab | 7 passed, in 1 and a half minutes |
 | End to end | 24 passed, in 6 and a half minutes |
