@@ -131,7 +131,7 @@ flowchart LR
       SIDE[a foreign app's<br/>other services,<br/>such as a database]
     end
   end
-  MODEL[Model<br/>untrusted, on an own server<br/>or at Anthropic]
+  MODEL[Model<br/>untrusted, on an own server<br/>or at a provider]
   CLI -- "conversation, with what the target answered" --> MODEL
   MODEL -- "one action" --> CLI
   CLI -- "docker exec: command" --> BOX
@@ -777,7 +777,7 @@ flowchart TD
 | `eval_time_budget` | `eval`: the time for all runs is used up |
 | `step_budget`, `spend_budget` | `limits.steps` is used up; `limits.usd` is used up, or the next call could go past it |
 | `model_failed` | three calls in a row failed, or one failed in a way that another try would not change |
-| `model_refused` | Claude's own safeguards declined. The harness does not ask again or in other words. |
+| `model_refused` | The provider's or the model's own safeguards declined. The harness does not ask again or in other words. |
 | `claude_code_not_confined` | Claude Code could have acted outside the sandbox |
 | `expired`, `outside_window`, `not_yet_valid` | the manifest does not cover the present time |
 | `proxy_stopped` | the proxy no longer runs: it ended by itself, it was killed, or Docker does not answer |
