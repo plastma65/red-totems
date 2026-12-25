@@ -254,7 +254,7 @@ const keyList = () => (state.keys.trusted.length
 function terms(id, given) {
   const row = (label, value) => el("div", {}, el("dt", {}, t(label)), el("dd", {}, value));
   return el("dl", { className: "terms" }, row("agreement", id),
-    row("t_targets", given.targets.map((target) => t("t_ports", { host: target.host, ports: target.ports.join(", ") })).join("; ")),
+    row("t_targets", given.targets.map((target) => t(target.addresses.length ? "t_ports_at" : "t_ports", { host: target.host, ports: target.ports.join(", "), addresses: target.addresses.join(", ") })).join("; ")),
     row("t_denied", given.denied.join(", ") || t("t_none")), row("t_changes", given.changes.join("; ") || t("t_changes_none")),
     row("t_valid", t("t_from_until", { from: full(given.from), until: full(given.until) })),
     given.windows.length ? row("t_windows", given.windows.map((window) => `${window.days.join(", ")} ${window.from}-${window.to} ${window.tz}`).join("; ")) : null,
@@ -450,7 +450,11 @@ function watch(run, mine) {
       if (now.summary.going || more) later(mine, refresh, more ? 0 : 1000);
     } catch (problem) {
       if (mine !== visit) return;
-      if (problem.reason !== "no_such_run") { title.textContent = explain(problem); acts.replaceChildren(); return; }
+      if (problem.reason !== "no_such_run") { // the run may well go on, so the button to stop it stays
+        title.textContent = explain(problem);
+        later(mine, refresh, 3000);
+        return;
+      }
       state = await call("state");
       if (mine !== visit) return;
       if (state.job.run === run && !state.job.over) {

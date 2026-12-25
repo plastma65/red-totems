@@ -136,14 +136,18 @@ class Desk:
         except Refused as refused:
             return found | {"seal": refused.reason}
         events = {entry["event"]: entry["data"] for entry in entries}
-        found |= {"engagement": events.get("run_started", {}).get("engagement", ""), "started": entries[0]["ts"], "head": chain.head,
-                  "reason": events.get("run_ended", {}).get("reason", "")}
-        if "agent_started" in events:
-            found |= {"kind": "test", "findings": events.get("agent_ended", {}).get("findings", 0), "model": events["agent_started"]["model"],
-                      "recipient": events["agent_started"]["recipient"]}
-        if "replay_started" in events:
-            found |= {"kind": "check", "source": events["replay_started"]["run"], "counts": {
-                name: events["replay_ended"][name] for name in ("confirmed", "not_reproduced", "unverified")} if "replay_ended" in events else None}
+        try:
+            said = {"engagement": events.get("run_started", {}).get("engagement", ""), "started": entries[0]["ts"], "head": chain.head,
+                    "reason": events.get("run_ended", {}).get("reason", "")}
+            if "agent_started" in events:
+                said |= {"kind": "test", "findings": events.get("agent_ended", {}).get("findings", 0), "model": events["agent_started"]["model"],
+                         "recipient": events["agent_started"]["recipient"]}
+            if "replay_started" in events:
+                said |= {"kind": "check", "source": events["replay_started"]["run"], "counts": {
+                    name: events["replay_ended"][name] for name in ("confirmed", "not_reproduced", "unverified")} if "replay_ended" in events else None}
+        except (AttributeError, KeyError, TypeError):  # whole, but not as this version writes it
+            return found | {"seal": "audit_unknown"}
+        found |= said
         try:
             found["seal"] = "" if signing.verify_seal(folder, chain, self._trust) else "not_sealed"
         except Refused as refused:
@@ -159,7 +163,7 @@ class Desk:
         whole = data[:data.rfind(b"\n") + 1]  # the last line may still be on its way
         entries = [entry for line in whole.splitlines() if (entry := _entry(line))]
         job = self._job if self._job.get("run") == run else {}
-        return {"entries": entries, "at": max(at, 0) + len(whole), "more": len(data) == MOST_READ, "summary": self._summary(folder),
+        return {"entries": entries, "at": max(at, 0) + len(whole), "more": len(data) == MOST_READ and bool(whole), "summary": self._summary(folder),
                 "problems": job.get("problems", []), "findings": _findings(folder)}
 
     def _named(self, run: str) -> Path:
@@ -289,8 +293,10 @@ class Desk:
                 raise Refused("closing", "the program is ending")
             if self._busy():
                 raise Refused("busy", "something else is still going on here; wait for its end, or stop it")
+            self._run, self._stopping = None, False  # before the rest, so that a stop from now on counts
             job, work = prepare()
-            self._run, self._stopping = None, False
+            if self._closed:  # by now, after the line above took back its stop
+                raise Refused("closing", "the program is ending")
             self._job = {**job, "reason": "", "detail": "", "problems": [], "over": False}
 
             def do() -> None:
@@ -301,7 +307,7 @@ class Desk:
                 except Exception as error:
                     self._job |= {"reason": "controller_error", "detail": type(error).__name__}
                 self._job["over"] = True
-            self._thread = threading.Thread(target=do)
+            self._thread = threading.Thread(target=do, daemon=True)  # `wait` gives it time to end
             self._thread.start()
             return {"job": dict(self._job)}
 
@@ -387,9 +393,11 @@ class Desk:
         self.stop()
 
     def wait(self, seconds: float) -> bool:
-        """Whether nothing is going on any more."""
-        if self._thread:
-            self._thread.join(seconds)
+        """Whether nothing is going on any more. A start that is under way counts, so this waits until it is one or was refused."""
+        with self._starting:
+            thread = self._thread
+        if thread:
+            thread.join(seconds)
         return not self._busy()
 
     # --- reports -----------------------------------------------------------------------------------------
@@ -412,7 +420,7 @@ def _terms(manifest: Manifest) -> dict[str, Any]:
         "key": manifest.key_id, "operator": manifest.operator, "from": policy.valid_from.isoformat(), "until": policy.valid_until.isoformat(),
         "windows": [{"tz": window.tz, "days": sorted(window.days), "from": f"{window.start // 60:02}:{window.start % 60:02}",
                      "to": f"{window.end // 60:02}:{window.end % 60:02}"} for window in policy.windows],
-        "targets": [{"host": target.host, "ports": sorted(target.ports)} for target in policy.targets], "denied": list(policy.deny_paths),
+        "targets": [{"host": target.host, "ports": sorted(target.ports), "addresses": [str(network) for network in target.addresses]} for target in policy.targets], "denied": list(policy.deny_paths),
         "changes": [f"{' '.join(sorted(change.methods))} {change.host}{change.path}" for change in policy.state_changes],
         "minutes": limits.minutes, "steps": limits.steps, "usd": limits.usd, "pace": limits.requests_per_second, "models": list(manifest.models)}
 

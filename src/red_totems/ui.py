@@ -150,6 +150,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def send_error(self, code: int, message: str | None = None, explain: str | None = None) -> None:
+        """For what the base class refuses itself. Its own page repeats the request and has no policy."""
+        self._answer(code, "text/plain", b"refused")
+
     def log_message(self, format: str, *arguments: Any) -> None:
         pass  # requests hold passphrases
 

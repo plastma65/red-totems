@@ -117,6 +117,7 @@ const TEXTS = {
   "t_limits_value": "{minutes} minutes, {steps} steps, {usd} USD, {pace} requests a second",
   "t_models": "Data goes to",
   "t_ports": "{host}, ports {ports}",
+  "t_ports_at": "{host}, ports {ports}, only at {addresses}",
   "t_none": "nothing",
   "t_from_until": "{from} to {until}",
   "type_id": "Type {id} to confirm",
@@ -223,6 +224,7 @@ const TEXTS = {
   "error_fingerprint_mismatch": "This is not the key with that fingerprint. Do not trust it before you know why.",
   "error_not_sealed": "Never finished, so nothing vouches for it",
   "error_audit_broken": "The log was changed",
+  "error_audit_unknown": "Another version wrote this log",
   "error_outside_window": "Outside the agreed hours"
  },
  "vi": {
@@ -339,6 +341,7 @@ const TEXTS = {
   "t_limits_value": "{minutes} phút, {steps} bước, {usd} USD, {pace} request mỗi giây",
   "t_models": "Dữ liệu gửi tới",
   "t_ports": "{host}, cổng {ports}",
+  "t_ports_at": "{host}, cổng {ports}, chỉ ở địa chỉ {addresses}",
   "t_none": "không có",
   "t_from_until": "{from} tới {until}",
   "type_id": "Gõ {id} để xác nhận",
@@ -445,6 +448,7 @@ const TEXTS = {
   "error_fingerprint_mismatch": "Khóa này không có dấu vân tay đó. Đừng tin cậy khi chưa biết vì sao.",
   "error_not_sealed": "Chưa chạy trọn nên không có gì bảo đảm",
   "error_audit_broken": "Nhật ký đã bị sửa",
+  "error_audit_unknown": "Nhật ký do phiên bản khác ghi",
   "error_outside_window": "Ngoài khung giờ đã thỏa thuận"
  }
 };

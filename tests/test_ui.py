@@ -2,6 +2,7 @@
 # Copyright (c) 2026 Tuan Anh Tran
 """The interface without Docker and without a browser: who may call it, and that it keeps every check of the commands."""
 
+import hashlib
 import http.client
 import json
 import os
@@ -13,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from red_totems import desk as desks
-from red_totems import launch, models, signing, ui
+from red_totems import audit, labnet, launch, models, signing, ui
 from red_totems.controller import Outcome
 from red_totems.errors import Refused
 
@@ -120,6 +121,13 @@ def test_no_other_page_may_read_embed_or_call_with_permission(server):
     assert send(server, method="OPTIONS")[0].status == 501
 
 
+@pytest.mark.parametrize("method", ["PUT", "DELETE", "OPTIONS", "HEAD", "<b>x</b>"])
+def test_other_methods_get_the_same_protection_and_nothing_of_themselves(server, method):
+    answer, data = send(server, "/<script>", method=method)
+    assert answer.status == 501 and answer.headers["Content-Type"] == "text/plain" and b"<" not in data
+    assert "default-src 'none'" in answer.headers["Content-Security-Policy"]
+
+
 def test_the_secret_is_new_each_time_and_not_in_a_page(server, desk):
     other = ui.Server(desk)
     assert len(server.secret) >= 32 and other.secret != server.secret
@@ -210,7 +218,8 @@ def test_the_whole_way_to_a_signed_agreement(server, desk):
     status, made = call(server, "key", name="mine", passphrase=WORD, again=WORD)
     assert status == 200 and signing.is_encrypted(desk.folder / "keys" / "mine.key")
     status, shown = call(server, "draft", id="LAB-1", person="Trần Thị B", key="mine", days=7, deny_paths=["/payment/*"], minutes=30, steps=40, usd=2, models=["self-hosted"])
-    assert status == 200 and shown["terms"]["targets"] == [{"host": "app.lab", "ports": [80, 443]}] and shown["terms"]["key"] == made["id"]
+    assert status == 200 and shown["terms"]["targets"] == [
+        {"host": "app.lab", "ports": [80, 443], "addresses": [f"{labnet.APP[0]}/32", f"{labnet.APP[1]}/128"]}] and shown["terms"]["key"] == made["id"]
     assert not list((desk.folder / "agreements").iterdir())  # nothing is there before it is signed
     assert call(server, "sign", sha256=shown["sha256"], typed="yes", key="mine", passphrase=WORD)[1]["reason"] == "not_confirmed"
     assert call(server, "sign", sha256=shown["sha256"], typed="LAB-1", key="mine", passphrase="wrong")[1]["reason"] == "key_unreadable"
@@ -365,6 +374,46 @@ def test_nothing_starts_once_the_program_is_ending(desk, runs):
     assert refused.value.reason == "closing" and not runs
 
 
+def test_a_start_that_is_under_way_when_the_program_ends_starts_nothing(desk, runs, monkeypatch):
+    """Ctrl-C can come while the key is being opened. The program has to wait for that, or it would leave a run without its end."""
+    signed(desk)
+    opening, closed, open_key, refusals = threading.Event(), threading.Event(), desk._open, []
+
+    def slow(*arguments):
+        opening.set()
+        closed.wait(10)
+        return open_key(*arguments)
+
+    def start():
+        try:
+            desk.test(**TEST)
+        except Refused as refused:
+            refusals.append(refused.reason)
+    monkeypatch.setattr(desk, "_open", slow)
+    starting = threading.Thread(target=start)
+    starting.start()
+    opening.wait(10)
+    desk.close()
+    threading.Timer(0.3, closed.set).start()
+    assert desk.wait(10) and closed.is_set()
+    starting.join(10)
+    assert refusals == ["closing"] and not runs
+
+
+def test_stop_counts_while_a_start_is_under_way(desk, runs, monkeypatch):
+    signed(desk)
+    open_key = desk._open
+    monkeypatch.setattr(desk, "_open", lambda *arguments: (desk.stop(), open_key(*arguments))[1])
+    desk.test(**TEST)
+    assert desk.wait(10) and desk.state()["job"]["reason"] == "stopped_by_operator"
+    monkeypatch.setattr(desk, "_open", open_key)
+    desk.test(**(TEST | {"file": signed(desk, id="LAB-2")}))  # and not for the next one
+    wait_for(lambda: len(runs) == 2)
+    assert not runs[1].over.wait(0.2)
+    desk.stop()
+    assert desk.wait(10)
+
+
 @pytest.mark.parametrize("changed, reason", [
     ({"passphrase": "wrong"}, "key_unreadable"), ({"key": "../mine"}, "no_such_key"), ({"file": "../LAB-1.json"}, "no_such_agreement"),
     ({"model": "claude-code"}, "model_not_allowed"), ({"model": "script"}, "unknown_model"), ({"model": ""}, "unknown_model")])
@@ -434,3 +483,26 @@ def test_a_damaged_folder_does_not_take_the_page_down(desk):
     state = desk.state()
     assert {one["file"]: one["problem"] for one in state["agreements"]} == {"LAB-1.json": "", "odd.json": "manifest_invalid"}
     assert [key["name"] for key in state["keys"]["own"]] == ["mine"]
+
+
+@pytest.mark.parametrize("events", [
+    [("agent_started", {})], [("replay_started", {"run": "x"}), ("replay_ended", {})], [("run_started", [])], [("replay_started", {})]])
+def test_a_whole_log_with_other_contents_does_not_take_the_page_down(desk, events):
+    """Such as one that another version wrote. Its chain is right, but it does not say what this version looks for."""
+    folder = desk.folder / "runs" / "LAB-1-20270101T000000Z"
+    folder.mkdir()
+    lines, head = [], audit.START
+    for number, (event, data) in enumerate(events):
+        entry = {"seq": number, "ts": "2027-01-01T00:00:00+00:00", "actor": "controller", "event": event, "data": data, "prev": head}
+        head = hashlib.sha256(audit._canonical(entry)).hexdigest()
+        lines.append(audit._canonical({**entry, "hash": head}) + b"\n")
+    (folder / "audit.jsonl").write_bytes(b"".join(lines))
+    audit.read(folder)  # the chain itself is right
+    assert [run["seal"] for run in desk.state()["runs"]] == ["audit_unknown"]
+
+
+def test_a_line_that_is_too_long_does_not_keep_the_page_busy(desk):
+    folder = desk.folder / "runs" / "LAB-1-20270101T000000Z"
+    folder.mkdir()
+    (folder / "audit.jsonl").write_bytes(b"x" * (desks.MOST_READ + 10))
+    assert desk.follow(folder.name, 0)["more"] is False
