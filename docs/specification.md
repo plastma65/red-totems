@@ -2198,7 +2198,10 @@ the proxy, its closed output is noticed while Docker is still being asked about 
 - Docker versions other than 29.8.2 and the one on GitHub's Ubuntu machines
 - flaws in Docker, the kernel or `mitmproxy` themselves
 - any target other than the lab, which the code refuses
-- the APIs of Anthropic, OpenAI and Google with a real key: only against a fake server that follows their documents
+- the APIs of OpenAI and Google with a real key: only against a fake server that follows their documents
+- a whole security test through Anthropic's API. With a real key, on 2026-12-27, the model declined at the first call, and the run ended with
+  `model_refused`. The client was then tried by itself with office work: 6 calls with two tools, the prompt cache, the cost, and a key that
+  does not exist. No answer held reasoning, so sending that back is tried only against the fake server
 - how well any model but Claude Code's finds weaknesses or resists planted texts, and how well that one does in an app other than the lab
 - any real app as a foreign app. Only the small one of the tests was tried, and the image of PostgreSQL alone.
 - the load tests of the traitor on any machine but one

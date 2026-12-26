@@ -330,14 +330,15 @@ four others such as a database. [examples/app.example.json](examples/app.example
   [access program for security work](https://developers.openai.com/api/docs/guides/safety-checks/cybersecurity). red-totems does not
   ask for its extended access, so standard safeguards apply. Too many flagged requests can block your whole organization there.
 
-What has been tried with a real model so far, on 2026-12-22 and 2026-12-23:
+What has been tried with a real model so far, from 2026-12-22 to 2026-12-27:
 
 | Model | Result |
 |---|---|
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
 | `claude-code`, without verification | declined by Claude's safeguards at the first call |
 | `claude-code` (Claude Opus 5.5), on an account verified by Anthropic | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab (the missing access check counts once here, and twice in the eval: for reading and for changing a note), and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
-| `claude-api`, `openai-api`, `gemini-api`, `gemini-free` | not tried with a real key yet, only against a fake server |
+| `claude-api` (Claude Opus 5.6), on a new API account | the connection works, but the security test was declined by Claude's safeguards at the first call (category `cyber`), for 0.01 USD. The run ended with `model_refused` and a sealed log. The part of the code that talks to the API was then tried with office work, reading four files and adding four numbers: 6 calls, the right sum, 0.08 USD. |
+| `openai-api`, `gemini-api`, `gemini-free` | not tried with a real key yet, only against a fake server |
 
 These are single runs against a very small app whose weaknesses are easy to find. They show that the agent works, not how good it
 is. [Measure a model](#measure-a-model) has 25 more runs with Claude Code. Another run may be declined.
