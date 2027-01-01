@@ -820,8 +820,8 @@ A container that was paused has not ended, so only the second way notices it. A 
 own time limit or `limits.minutes`. In an agent's run that took 130 seconds when it was measured. Ctrl-C ended the run within 3 seconds even then.
 
 **A closed terminal.** Linux and macOS send a signal, and the run ends as with Ctrl-C. Windows ends a program at once when the window of its terminal is closed, unless the program has
-said that it wants to hear of it; then it gets 5 seconds. Until 0.1.0 red-totems had not, so the log stayed without a seal and the sandbox stayed until `limits.minutes`; the traffic ended with the
-lease, as after a kill. Now it ends the run in order within those 5 seconds. Docker's client runs without a window of its own, or Windows would end it at the same moment. In 5 tries, with the
+said that it wants to hear of it; then it gets 5 seconds. Version 0.1.0 does not, so there the log stays without a seal and the sandbox stays until `limits.minutes`; the traffic ends with the
+lease, as after a kill. Now red-totems ends the run in order within those 5 seconds. Docker's client runs without a window of its own, or Windows would end it at the same moment. In 5 tries, with the
 interface and a sandbox that kept sending requests, each log was sealed, no container was left, and the program ended after 3.1 to 3.2 seconds. A machine that is much slower may need longer than
 Windows allows. An eval may too: it removes the lab as well, and that was not measured. Signing out and shutting down are handled the same way, which was not tried.
 
