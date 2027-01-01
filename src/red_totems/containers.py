@@ -18,8 +18,8 @@ from red_totems.errors import Refused
 LABEL = "red-totems"
 PACKAGE = Path(__file__).parent
 
-# Ctrl-C is for the controller, which then stops things in order; Docker's client must not see it.
-APART: dict[str, Any] = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32"
+# Ctrl-C and a closed terminal are for the controller, which then stops things in order; Docker's client must not see them.
+APART: dict[str, Any] = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if sys.platform == "win32"
                          else {"start_new_session": True})
 
 # For every container but those of a foreign app: no capabilities, no way to gain any, nothing to write to but memory.

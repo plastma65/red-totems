@@ -6,7 +6,6 @@ import http.client
 import json
 import os
 import re
-import signal
 import subprocess
 import sys
 import threading
@@ -14,6 +13,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from closing import close_terminal, in_a_terminal, press_ctrl_c
 from findings import FALSE, SQL, XSS
 
 from red_totems import signing
@@ -57,12 +57,15 @@ def model():
 
 class Interface:
     def __init__(self, home, folder):
+        self.home, self.folder = home, folder
+        self.start()
+
+    def start(self):
         python = getattr(sys, "_base_executable", None) or sys.executable
-        # A group of its own, so that the test can press Ctrl-C there without pressing it here.
-        apart = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
-        self.process = subprocess.Popen([python, "-X", "utf8", "-u", "-m", "red_totems", "ui", "--no-browser", "--folder", str(folder)], **apart,
+        # A terminal of its own, so that the test can close it, and press Ctrl-C there without pressing it here.
+        self.process = in_a_terminal([python, "-X", "utf8", "-u", "-m", "red_totems", "ui", "--no-browser", "--folder", str(self.folder)],
                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                        env={**os.environ, "RED_TOTEMS_HOME": str(home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
+                                        env={**os.environ, "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
         for line in self.process.stdout:
             if found := re.search(r"http://(127\.0\.0\.1:\d+)/#(\S+)", line):
                 self.host, self.secret = found.groups()
@@ -136,8 +139,20 @@ def test_from_a_key_to_a_report_and_ctrl_c_seals_the_last_run(interface, model):
     time.sleep(1.1)
     fourth = call("test", name="slow", **test)["job"]["run"]
     interface.job(lambda job: traffic(fourth) > 3)
-    interface.process.send_signal(signal.CTRL_BREAK_EVENT if sys.platform == "win32" else signal.SIGINT)
+    press_ctrl_c(interface.process)
     assert interface.process.wait(120) == 0
-    folder = interface.runs / fourth
+    ended_in_order(interface, fourth)
+
+    interface.start()  # once more, and this time its terminal goes away
+    fifth = call("test", name="slow", **test)["job"]["run"]
+    interface.job(lambda job: traffic(fifth) > 3)
+    close_terminal(interface.process)
+    interface.process.wait(120)
+    ended_in_order(interface, fifth)
+
+
+def ended_in_order(interface, run):
+    folder = interface.runs / run
     assert signing.verify_seal(folder, read_chain(folder), interface.trust)
-    assert not docker("ps", "--quiet", "--filter", f"label={LABEL}=run")
+    assert json.loads((folder / "audit.jsonl").read_bytes().splitlines()[-1])["data"]["reason"] == "stopped_by_operator"
+    assert not docker("ps", "--all", "--quiet", "--filter", f"label={LABEL}=run")

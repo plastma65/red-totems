@@ -199,7 +199,8 @@ page calls an agreement is the signed manifest of the commands: both make and re
 </picture>
 
 The page comes from your own machine, answers to nobody else, and makes the same checks as the commands. Everything is kept in the folder `red-totems` in your home
-folder, so clone the code to another place, or name a different folder with `--folder`. Closing the page stops nothing; Ctrl-C in the terminal ends the program, and seals the log of a run that is going on.
+folder, so clone the code to another place, or name a different folder with `--folder`. Closing the page stops nothing. Ctrl-C in the terminal, or closing the terminal, ends the program and seals the log of a run that is going on.
+Windows allows 5 seconds for that when a terminal is closed, which was enough in each of 5 tries (3.2 seconds), but Ctrl-C has no such limit.
 The link that the command prints works like a key, so do not share it.
 
 ### Use it in the terminal
@@ -273,7 +274,7 @@ What the commands printed in the lab; only the waiting is shortened.
    red-totems lab down
    ```
 
-Ctrl-C stops a run. Trusted keys are kept in `~/.red-totems`, or in the folder that `RED_TOTEMS_HOME` names.
+Ctrl-C stops a run, and so does closing the terminal. Trusted keys are kept in `~/.red-totems`, or in the folder that `RED_TOTEMS_HOME` names.
 
 ### Put another app into the lab
 
