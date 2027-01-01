@@ -17,7 +17,6 @@ import inspect
 import json
 import re
 import secrets
-import signal
 import socket
 import sys
 import tempfile
@@ -30,6 +29,7 @@ from socketserver import TCPServer
 from typing import Any
 
 from red_totems.desk import Desk
+from red_totems.ending import on_end
 from red_totems.errors import Refused
 
 ADDRESS = "127.0.0.1"
@@ -176,14 +176,12 @@ def plain(value: Any) -> Any:
 
 
 def serve(desk: Desk, browser: bool) -> None:
-    """Until Ctrl-C. A run that is going on then ends in order, with its log sealed."""
+    """Until Ctrl-C, or until the terminal is closed. A run that is going on then ends in order, with its log sealed."""
     server, over = Server(desk), threading.Event()
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), lambda *_: (desk.close(), over.set()))
+    on_end(lambda: (desk.close(), over.set()))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     with tempfile.TemporaryDirectory(prefix="red-totems-") as folder:  # for this user only
-        print(f"The interface runs until you press Ctrl-C here. A run goes on when you close the page.\nfolder  {desk.folder}\n"
+        print(f"The interface runs until you press Ctrl-C here, or close this terminal. A run goes on when you close the page.\nfolder  {desk.folder}\n"
               f"link    {server.link}\nGive this link to nobody: whoever has it can use the interface from this machine.", flush=True)
         if browser:
             # Not the link itself: other users of this machine can see what a program is started with.

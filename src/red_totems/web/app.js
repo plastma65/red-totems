@@ -219,7 +219,8 @@ function runTable() {
     el("td", {}, run.going ? t("going") : run.started ? moment(run.started) : ""),
     el("td", {}, link(place("run", run.name), run.going || run.started ? t(`kind_${run.kind}`) : run.name)),
     el("td", {}, run.engagement),
-    el("td", {}, run.going ? t("going") : run.counts ? t("counts", run.counts) : run.kind === "test" && run.reason === "finished" ? t("found", { n: run.findings }) : ending(run.reason)),
+    el("td", {}, run.going ? t("going") : run.counts ? t("counts", run.counts) : run.kind === "test" && run.reason === "finished" ? t("found", { n: run.findings })
+      : run.reason ? ending(run.reason) : !run.started ? "" : run.kind === "test" ? t("broke_off_found", { n: run.findings }) : t("broke_off")),
     el("td", {}, run.going ? "" : run.seal ? known("error", run.seal, "log_bad") : t("sealed")));
   return [title, el("table", {}, el("thead", {}, el("tr", {}, ["when", "what", "agreement", "outcome", "log"].map((name) => el("th", { scope: "col" }, t(name))))),
     el("tbody", {}, state.runs.map(row)))];
@@ -509,7 +510,7 @@ async function reportPage(run) {
       el("p", {}, el("span", { className: finding.status === "confirmed" ? "verdict sure" : "verdict" }, t(finding.status)),
         rejected ? "" : `, ${word[finding.severity].toLowerCase()} (${finding.score.toFixed(1)}), CWE-${finding.cwe}`),
       el("p", {}, word[`why_${finding.reason}`].replace("{detail}", () => finding.detail)),
-      rejected ? "" : [el("h4", {}, word.impact), el("p", { className: "words" }, finding.impact), el("h4", {}, word.fix), el("p", { className: "words" }, finding.fix)],
+      rejected ? "" : [el("p", { className: "quiet small" }, t("score_about")), el("h4", {}, word.impact), el("p", { className: "words" }, finding.impact), el("h4", {}, word.fix), el("p", { className: "words" }, finding.fix)],
       el("details", {}, el("summary", {}, t("evidence")), ...part(rejected ? "claimed" : "attack", finding.attack),
         el("h4", {}, word.expect), el("pre", {}, finding.expect.map((one) => [one.part, one.name, one.test, JSON.stringify(one.value)].filter(Boolean).join(" ")).join("\n")),
         ...part("control", finding.control), ...part("own", finding.own)));

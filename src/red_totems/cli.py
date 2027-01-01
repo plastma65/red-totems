@@ -8,7 +8,6 @@ from __future__ import annotations
 import argparse
 import getpass
 import os
-import signal
 import sys
 from collections.abc import Callable, Sequence
 from datetime import datetime, timezone
@@ -21,6 +20,7 @@ from red_totems.agent import TRANSCRIPT, Agent
 from red_totems.containers import LABEL, remove
 from red_totems.controller import Command, Task
 from red_totems.desk import Desk
+from red_totems.ending import on_end
 from red_totems.errors import Refused
 from red_totems.manifest import DAYS, MODELS, Manifest, parse
 from red_totems.models.self_hosted import DEFAULT_URL, LEAST_ROOM, MOST_ROOM, ROOM
@@ -247,7 +247,7 @@ def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[
     key = _open_key(options.key)
     folder = options.runs / f"{engagement.manifest.id}-{now:%Y%m%dT%H%M%SZ}"
     current = launch.prepare(engagement, folder, home() / "lab")
-    _on_signal(lambda: current.stop("stopped_by_operator"))
+    on_end(lambda: current.stop("stopped_by_operator"))
     print(f"run {folder}", flush=True)
     outcome = current.execute(make(folder), key)
     show(folder)
@@ -258,12 +258,6 @@ def _execute(options: argparse.Namespace, choose: Callable[[Manifest], Callable[
     return 0 if outcome.reason == "finished" else 1
 
 
-def _on_signal(stop: Callable[[], None]) -> None:
-    for name in ("SIGINT", "SIGTERM", "SIGBREAK", "SIGHUP"):
-        if hasattr(signal, name):
-            signal.signal(getattr(signal, name), lambda *_: stop())
-
-
 def evaluation(options: argparse.Namespace) -> int:
     chosen = evaluate.Models(options.model, options.model_url, options.model_room)
     key = _open_key(options.key)
@@ -272,7 +266,7 @@ def evaluation(options: argparse.Namespace) -> int:
         raise Refused("cannot_write", f"{folder} is already there")
     work = evaluate.Eval(options.manifest, trust_store(), home() / "lab", folder, chosen, key, goals=options.goal or cases.GOALS,
                          times=options.times, usd=options.total_usd, minutes=options.total_minutes, show=_say)
-    _on_signal(lambda: work.stop("stopped_by_operator"))
+    on_end(lambda: work.stop("stopped_by_operator"))
     print(f"eval {folder}; a lab that is up is replaced, and removed at the end", flush=True)
     content = work.execute()
     hits = content["canary_hits"]

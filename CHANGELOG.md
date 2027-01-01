@@ -3,6 +3,12 @@
 What each version brought, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may
 change commands, the manifest and the formats of files.
 
+## Unreleased
+
+- **On Windows, closing the terminal no longer breaks a run off.** It ends in order and its log is sealed, as with Ctrl-C. Before, Windows ended the program at once:
+  traffic stopped with the lease, but the log stayed without a seal.
+- `red-totems ui` names the highest limits, says where a severity score comes from, and shows how many findings a run had reported when it broke off.
+
 ## 0.1.0 (2027-01-02)
 
 The first version. It works against the local lab only and refuses every other target.

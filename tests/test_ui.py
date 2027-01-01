@@ -199,6 +199,16 @@ def test_every_text_that_the_page_asks_for_exists():
     assert {f"model_{kind}" for kind in models.MODELS} | {f"about_{kind}" for kind in models.MODELS} <= set(texts()["en"])
 
 
+def test_the_page_names_the_highest_limits_that_an_agreement_can_have(desk):
+    most = {"minutes": 1440, "steps": 1000, "usd": 10000}
+    for language in texts().values():
+        assert re.findall(r"\d+", language["limits_about"]) == [str(value) for value in most.values()]
+    signed(desk, **most)
+    for name, value in most.items():
+        with pytest.raises(Refused):
+            signed(desk, **most | {"id": "LAB-2", name: value + 1})
+
+
 def test_english_and_light_come_first_and_a_choice_is_kept(desk):
     assert desk.state()["settings"] == {"language": "en", "theme": "light"}
     desk.keep_settings("vi", "dark")
@@ -474,6 +484,19 @@ def test_a_log_is_followed_without_its_unfinished_last_line(desk):
     assert first["summary"]["seal"] == "audit_broken"  # and says that nothing vouches for it
     (folder / "audit.jsonl").write_bytes(line + b"\n" + line + b"\n")
     assert len(desk.follow(folder.name, first["at"])["entries"]) == 1
+
+
+def test_a_run_that_broke_off_says_how_much_it_had_reported(desk):
+    folder = desk.folder / "runs" / "LAB-1-20270101T000000Z"
+    folder.mkdir()
+    log = audit.AuditLog(folder)
+    log.append("controller", "run_started", engagement="LAB-1")
+    log.append("agent", "agent_started", recipient="self-hosted", model="small")
+    for number in (1, 2):
+        log.append("agent", "finding_reported", number=number, step=number)
+    log.close()
+    [run] = desk.state()["runs"]
+    assert run["findings"] == 2 and run["reason"] == "" and run["seal"] == "not_sealed"
 
 
 def test_a_damaged_folder_does_not_take_the_page_down(desk):

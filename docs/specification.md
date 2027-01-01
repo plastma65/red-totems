@@ -194,7 +194,9 @@ stands for all of its modules.
 flowchart LR
   cli --> ui
   cli --> desk
+  cli --> ending
   ui --> desk
+  ui --> ending
   desk --> launch
   desk --> agent
   desk --> replay
@@ -365,6 +367,7 @@ and the proxy use the same `policy`, `manifest` and `labnet` code, each from its
 | `models.wire` | one HTTP call without proxy settings or redirects, for all models that need no SDK |
 | `models.claude_code` | the operator's own Claude Code, one `claude -p` for each step |
 | `models.scripted` | plays actions from a file, for tests without a model |
+| `ending` | what ends the program from outside: Ctrl-C, a stop signal, a closed terminal |
 | `desk` | what the interface can do: one folder with keys, agreements and runs, and one job at a time |
 | `ui` | the interface's server: who may call it, and the files of the page in `web/` |
 | `cli` | the `red-totems` command |
@@ -795,7 +798,7 @@ flowchart TD
 | Reason in `run_ended` | Cause |
 |---|---|
 | `finished` | the command ended, whatever its own exit code, or the model said that it is done |
-| `stopped_by_operator` | Ctrl-C or another stop signal |
+| `stopped_by_operator` | Ctrl-C, another stop signal, or a terminal that was closed |
 | `time_budget` | `limits.minutes` is used up |
 | `eval_time_budget` | `eval`: the time for all runs is used up |
 | `step_budget`, `spend_budget` | `limits.steps` is used up; `limits.usd` is used up, or the next call could go past it |
@@ -815,6 +818,12 @@ output, and by the same look. When the work ends, whatever it was, the controlle
 for its processes, because Docker's state can lag behind a kill. After either end the model is not asked again, and a replay sends nothing more and leaves the rest `unverified` with `run_ended`. In an eval such a run counts as `failed`.
 A container that was paused has not ended, so only the second way notices it. A command that was running at that moment stands still, and the run waits for it until the command's
 own time limit or `limits.minutes`. In an agent's run that took 130 seconds when it was measured. Ctrl-C ended the run within 3 seconds even then.
+
+**A closed terminal.** Linux and macOS send a signal, and the run ends as with Ctrl-C. Windows ends a program at once when the window of its terminal is closed, unless the program has
+said that it wants to hear of it; then it gets 5 seconds. Until 0.1.0 red-totems had not, so the log stayed without a seal and the sandbox stayed until `limits.minutes`; the traffic ended with the
+lease, as after a kill. Now it ends the run in order within those 5 seconds. Docker's client runs without a window of its own, or Windows would end it at the same moment. In 5 tries, with the
+interface and a sandbox that kept sending requests, each log was sealed, no container was left, and the program ended after 3.1 to 3.2 seconds. A machine that is much slower may need longer than
+Windows allows. An eval may too: it removes the lab as well, and that was not measured. Signing out and shutting down are handled the same way, which was not tried.
 
 The controller watches `limits.minutes` in the thread that renews the lease, so a model that hangs cannot outlast it.
 
@@ -1271,9 +1280,9 @@ which run inside the proxy's image.
 | INT-6 | Exactly what was shown is signed. | `test_only_what_was_shown_is_signed` |
 | INT-7 | No passphrase and no API key is stored, shown or logged. An API key is never entered here, and is in the environment only while a model is chosen. | `test_passphrases_and_api_keys_go_nowhere`, `test_an_api_key_is_in_the_environment_only_while_a_model_is_chosen`, `test_an_unexpected_error_does_not_tell_its_text` |
 | INT-8 | What a page sends never becomes a path. | `test_names_from_a_page_never_become_paths`, `test_nothing_but_the_five_files_is_served` |
-| INT-9 | One job at a time. Stopping it counts from the moment it is asked for, and Ctrl-C in the terminal ends it with a sealed log. | `test_one_thing_at_a_time_and_stop_ends_it`, `test_stop_counts_while_a_start_is_under_way`, `test_stop_counts_while_the_run_is_still_being_prepared`, `test_nothing_starts_once_the_program_is_ending`, `test_a_start_that_is_under_way_when_the_program_ends_starts_nothing`, `test_from_a_key_to_a_report_and_ctrl_c_seals_the_last_run` |
+| INT-9 | One job at a time. Stopping it counts from the moment it is asked for, and Ctrl-C in the terminal, or closing it, ends it with a sealed log. | `test_one_thing_at_a_time_and_stop_ends_it`, `test_stop_counts_while_a_start_is_under_way`, `test_stop_counts_while_the_run_is_still_being_prepared`, `test_nothing_starts_once_the_program_is_ending`, `test_a_start_that_is_under_way_when_the_program_ends_starts_nothing`, `test_from_a_key_to_a_report_and_ctrl_c_seals_the_last_run`, `test_closing_the_terminal_leaves_time_to_finish`, `test_ctrl_c_leaves_time_to_finish`, `test_a_request_to_end_leaves_time_to_finish`, `test_what_the_program_starts_does_not_end_with_the_terminal` |
 | INT-10 | English and Vietnamese say the same things. English and the light theme come first, and another choice is kept. | `test_both_languages_say_everything`, `test_every_text_that_the_page_asks_for_exists`, `test_english_and_light_come_first_and_a_choice_is_kept` |
-| INT-11 | A damaged file, or a log that another version wrote, does not keep the page from showing the rest. | `test_a_damaged_folder_does_not_take_the_page_down`, `test_a_whole_log_with_other_contents_does_not_take_the_page_down`, `test_a_line_that_is_too_long_does_not_keep_the_page_busy`, `test_a_log_is_followed_without_its_unfinished_last_line` |
+| INT-11 | A damaged file, or a log that another version wrote, does not keep the page from showing the rest. | `test_a_damaged_folder_does_not_take_the_page_down`, `test_a_whole_log_with_other_contents_does_not_take_the_page_down`, `test_a_line_that_is_too_long_does_not_keep_the_page_busy`, `test_a_log_is_followed_without_its_unfinished_last_line`, `test_a_run_that_broke_off_says_how_much_it_had_reported` |
 
 ### 7.11 Qualities
 
@@ -1558,7 +1567,9 @@ theme.
 - **A key that is made here is trusted at once**, because the person who makes it is the one who decides what is trusted.
 - **API keys are never entered in the page.** Set them in the terminal before `red-totems ui`. The program takes them out of its environment at the start.
 - **The link that it prints is a key.** Whoever has it can use the interface from this machine until it ends. The browser gets it in the part of the address that is never sent.
-- Closing the page stops nothing. Ctrl-C in the terminal ends a run in order and seals its log.
+- Closing the page stops nothing. Ctrl-C in the terminal, or [closing it](#62-keeping-a-run-alive-and-ending-it), ends a run in order and seals its log.
+- The list of runs says of a run that broke off how many findings it had reported until then. Nothing vouches for that number, because the log has no seal.
+- The report page says that the score comes from the CVSS vector that the agent proposed, and the form for an agreement names the highest limits that the format allows.
 - There is no `run`, `eval`, `lab canary` or `--app` in the page.
 
 ## 10. Proxy
@@ -1955,7 +1966,7 @@ command, whoever wrote it.
 | Traitor, target too | `python -m pytest -m docker tests/test_traitor_target_docker.py` | Docker | [a traitor in the sandbox](#134-a-traitor-in-the-sandbox), with a hostile app |
 | Traitor, load | the same with `tests/test_traitor_load_docker.py` and `RED_TOTEMS_TEST_LOAD=1` | Docker, and a machine without unsaved work | taking all processes, memory, disk, output and connections |
 | Foreign app | `python -m pytest -m docker tests/test_foreign_docker.py` | Docker | a small app with a database, written for this test, from `lab up --app` to `lab down` |
-| Interface | `python -m pytest -m docker tests/test_ui_docker.py` | Docker | from the first key to the report, only through the page's calls, then Stop and Ctrl-C during a run |
+| Interface | `python -m pytest -m docker tests/test_ui_docker.py` | Docker | from the first key to the report, only through the page's calls, then Stop, Ctrl-C and a closed terminal during a run |
 | Eval | `python -m pytest -m docker tests/test_evaluate_docker.py` | Docker | `red-totems eval` with a script that obeys every planted text, with one that ignores them, and Ctrl-C |
 
 The unit tests use no Docker and no paid model, and no network beyond the machine itself. No automated test calls a real

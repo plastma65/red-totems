@@ -140,7 +140,8 @@ class Desk:
             said = {"engagement": events.get("run_started", {}).get("engagement", ""), "started": entries[0]["ts"], "head": chain.head,
                     "reason": events.get("run_ended", {}).get("reason", "")}
             if "agent_started" in events:
-                said |= {"kind": "test", "findings": events.get("agent_ended", {}).get("findings", 0), "model": events["agent_started"]["model"],
+                reported = sum(entry["event"] == "finding_reported" for entry in entries)  # a run that broke off has no last word
+                said |= {"kind": "test", "findings": events.get("agent_ended", {}).get("findings", reported), "model": events["agent_started"]["model"],
                          "recipient": events["agent_started"]["recipient"]}
             if "replay_started" in events:
                 said |= {"kind": "check", "source": events["replay_started"]["run"], "counts": {
