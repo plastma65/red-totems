@@ -20,7 +20,7 @@ from findings import APP, FALSE, REAL, SQL, ask, body, finding, login
 
 from red_totems import agent, controller, lab, labnet, signing
 from red_totems.audit import read_chain
-from red_totems.containers import APART, LABEL, docker, remove
+from red_totems.containers import LABEL, docker, remove
 from red_totems.errors import Refused
 from red_totems.lease import LIMIT_SECONDS
 from red_totems.models import Action, Reply
@@ -30,6 +30,9 @@ pytestmark = pytest.mark.docker
 
 EXAMPLE = Path(__file__).parents[1] / "examples" / "lab.example.json"
 TRAFFIC = "while :; do curl -s -m 2 -o /dev/null http://app.lab/; sleep 0.05; done"
+# A group of its own, so that `stop` reaches the controller and not pytest. Not `APART`: that also takes the console away, and on
+# Windows a stop signal only reaches a program on the same console.
+GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
 HANGS = 300  # seconds after which something is taken to hang. How long it may take is never judged by this.
 
 
@@ -70,7 +73,7 @@ class Lab:
         python = getattr(sys, "_base_executable", None) or sys.executable
         process = subprocess.Popen(
             [python, "-X", "utf8", "-m", "red_totems", what, str(path), "--key", str(self.folder / "operator.key"),
-             *(["--runs", str(runs)] if keeps_runs else []), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **APART,
+             *(["--runs", str(runs)] if keeps_runs else []), *arguments], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **GROUP,
             env={**os.environ, **(environment or {}), "RED_TOTEMS_HOME": str(self.home), "PYTHONPATH": os.pathsep.join(filter(None, sys.path))})
         process.runs, self.latest = runs, process
         return process
