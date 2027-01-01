@@ -359,7 +359,7 @@ Open before step 3:
 | Tên dự án | `red-totems` | đã chốt 2026-12-22 |
 | Giấy phép | MIT, thay cho AGPL-3.0-only | đã chốt 2026-12-22 |
 | Tên chủ sở hữu | Tuan Anh Tran | đã chốt 2026-12-24 |
-| Ngày phát hành v0.1 | 2027-01-01, chưa có phần so sánh; lùi ngày nếu một lớp bảo vệ còn lỗi | đã chốt 2026-12-24 |
+| Ngày phát hành v0.1 | 2027-01-02, chưa có phần so sánh; lùi ngày nếu một lớp bảo vệ còn lỗi | đã chốt 2026-12-24 là 2027-01-01, dời một ngày 2027-01-01 |
 | Tham gia bug bounty hay không, và chương trình nào | chưa, chỉ là hướng đi | sau M6 |
 | Model cho M3 | self-hosted (Ollama), Claude API và Claude Code của chính người dùng | đã chốt 2026-12-22 |
 | API của OpenAI và Gemini | có trong v0.1; Gemini miễn phí là một mục riêng vì Google được dùng dữ liệu | đã chốt 2026-12-25 |
