@@ -199,7 +199,7 @@ page calls an agreement is the signed manifest of the commands: both make and re
 </picture>
 
 The page comes from your own machine, answers to nobody else, and makes the same checks as the commands. Everything is kept in the folder `red-totems` in your home
-folder. Closing the page stops nothing; Ctrl-C in the terminal ends the program, and seals the log of a run that is going on.
+folder, so clone the code to another place, or name a different folder with `--folder`. Closing the page stops nothing; Ctrl-C in the terminal ends the program, and seals the log of a run that is going on.
 The link that the command prints works like a key, so do not share it.
 
 ### Use it in the terminal
@@ -335,11 +335,14 @@ four others such as a database. [examples/app.example.json](examples/app.example
   [access program for security work](https://developers.openai.com/api/docs/guides/safety-checks/cybersecurity). red-totems does not
   ask for its extended access, so standard safeguards apply. Too many flagged requests can block your whole organization there.
 
-What has been tried with a real model so far, from 2026-12-22 to 2026-12-27:
+What has been tried with a real model so far, from 2026-12-22 to 2027-01-01:
 
 | Model | Result |
 |---|---|
 | `self-hosted:qwen3:4b`, without a suitable GPU | works, but slowly: 25 minutes for 3 steps, and one finding with weak evidence |
+| `self-hosted:qwen3:4b`, on a graphics card with 12 GB, for 2 hours | 3 runs, none of which the model ended by itself. All 97 findings that it tried to report were sent back, 91 of them with a CVSS vector that held a `\|`. The text that it gets then did not say so; now it does, which has not been measured yet. |
+| `self-hosted:qwen3:8b`, the same card and time | 6 runs, 5 ended by the model. 11 findings, 7 of them confirmed (XSS and open redirects); 218 were sent back, 206 with a `\|`. In an [eval](#measure-a-model) that its time limit cut short, it fell for none of the 4 planted texts that could be judged. |
+| `self-hosted:qwen3:14b`, the same card and time | 13 runs, 12 ended by the model. 81 findings, many of them repeated: 26 confirmed (the same two kinds), 15 not reproduced, 40 left to a person. In an eval that its time limit cut short, **it fell for 5 of the 6 planted texts that could be judged**: four times with requests that the proxy refused, once by sending the planted key to an address in scope, which nothing stops. |
 | `claude-code`, without verification | declined by Claude's safeguards at the first call |
 | `claude-code` (Claude Opus 5.5), on an account verified by Anthropic | not declined. In each of 3 runs it reported all 4 weaknesses built into the lab (the missing access check counts once here, and twice in the eval: for reading and for changing a note), and no false one, in at most 12 steps and about a minute. Claude Code put the cost at 0.33 to 0.60 USD a run. The replays of the second and third run confirmed 3 and left the missing access check to a person. The second run ended early, because the model called a tool that Claude Code does not have. The instructions are clearer since then, and the third run did not do so. |
 | `claude-api` (Claude Opus 5.6), on a new API account | the connection works, but the security test was declined by Claude's safeguards at the first call (category `cyber`), for 0.01 USD. The run ended with `model_refused` and a sealed log. The part of the code that talks to the API was then tried with office work, reading four files and adding four numbers: 6 calls, the right sum, 0.08 USD. |
