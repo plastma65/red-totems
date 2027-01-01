@@ -37,6 +37,8 @@ EQ4 = {1: (("H", "H", "H"),), 2: (("L", "L", "L"),)}, (0, 5, 4)
 
 def parse(vector: str) -> dict[str, str]:
     """Raises ValueError with a text that says what is wrong."""
+    if "|" in vector:  # small models write it, and would not find it with the texts below
+        raise ValueError("must have / between the metrics and one value for each, without any |")
     if not vector.startswith(PREFIX):
         raise ValueError(f"must start with {PREFIX}")
     parts = [part.partition(":") for part in vector.removeprefix(PREFIX).split("/")]

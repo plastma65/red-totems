@@ -884,7 +884,7 @@ A finding is data, never a script. All fields are required.
 |---|---|
 | `title` | one line of at most 200 characters |
 | `cwe` | such as `CWE-89` |
-| `cvss` | a proposed CVSS v4.0 vector with exactly the 11 base metrics |
+| `cvss` | a proposed CVSS v4.0 vector with exactly the 11 base metrics, and `/` between them |
 | `impact`, `fix` | text of at most 2,000 characters |
 | `attack` | 1 to 5 requests: `method`, `url`, `headers`, `body`. At most 12,000 bytes each. |
 | `expect` | 1 to 5 conditions, which all have to hold: `part` (`status`, `header`, `body`), `name` of the header, `test` (`equals`, `contains`, `lacks`), `value` |
@@ -1534,8 +1534,8 @@ A run that has started reports `ended: <reason>` instead: see [how a run ends](#
 An eval reports `ended: complete`, or `usd_limit` (the next run could go over the money for all runs), `time_limit`,
 `same_failure` (three runs in a row failed with the same reason), `stopped_by_operator`, `canary_hit`, or the reason why the lab or the manifest did not allow another run.
 
-If a second run is started while one is active, it ends with `proxy_failed` and Docker's message `Address already in use`. The
-first run goes on.
+If a second run is started while one is active, it reports `proxy_failed` with Docker's message `Address already in use`, and ends
+with `proxy_stopped`. The first run goes on.
 
 ### 9.6 The interface
 

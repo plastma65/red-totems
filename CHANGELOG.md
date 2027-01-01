@@ -3,7 +3,7 @@
 What each version brought, newest first. Versions follow [Semantic Versioning](https://semver.org). Before 1.0, a new minor version may
 change commands, the manifest and the formats of files.
 
-## 0.1.0 (2027-01-01)
+## 0.1.0 (2027-01-02)
 
 The first version. It works against the local lab only and refuses every other target.
 

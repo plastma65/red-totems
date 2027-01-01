@@ -171,6 +171,8 @@ If pip says that the environment is "externally managed", as on newer versions o
 `python3 -m venv .venv`, and activate it with `. .venv/bin/activate`, on Windows `.venv\Scripts\activate`. If the command `red-totems`
 is not found, `python -m red_totems` does the same.
 
+On Windows the Desktop and Documents folders may be kept in OneDrive, which would upload your keys and the logs. Clone into a folder outside of it.
+
 ### Use it in a browser
 
 ```
@@ -216,7 +218,8 @@ What the commands printed in the lab; only the waiting is shortened.
 
 2. **Make two keys**, one for the approver and one for the operator, and trust both. In a real engagement the approver
    makes their own key, and you compare its fingerprint with them over another channel. `keygen` asks for a passphrase twice and
-   shows nothing while you type. It prints the fingerprint that `trust add` needs.
+   shows nothing while you type. It prints the fingerprint that `trust add` needs. Every command that takes `--key` asks for the
+   passphrase, so somebody has to be there when it starts.
 
    ```
    red-totems keygen approver
@@ -244,11 +247,12 @@ What the commands printed in the lab; only the waiting is shortened.
    ```
 
 5. **Let the agent work.** The example manifest allows only a self-hosted model; the next section has the others. This one needs
-   [Ollama](https://ollama.com) and `ollama pull qwen3:4b`. To see a run without any model, use `--model script:examples/eval-ignore.json`, which
+   [Ollama](https://ollama.com) and `ollama pull qwen3:8b`, which fits into a graphics card with 12 GB. The smaller `qwen3:4b` runs
+   too, but seldom got as far as ending a run by itself when we tried it. To see a run without any model, use `--model script:examples/eval-ignore.json`, which
    plays a fixed list of actions.
 
    ```
-   red-totems agent lab.json --model self-hosted:qwen3:4b --key operator.key
+   red-totems agent lab.json --model self-hosted:qwen3:8b --key operator.key
    ```
 
    The run's folder then holds `transcript.jsonl` and, if there are any, `findings.jsonl`.
@@ -301,7 +305,8 @@ four others such as a database. [examples/app.example.json](examples/app.example
 - **Self-hosted**: any server with the chat completions API, such as Ollama, vLLM or llama.cpp. `--model-url` names it
   (default `http://127.0.0.1:11434/v1`). Its address has to be a loopback or private one, and Ollama's cloud models are
   refused. A server that passes requests on by itself cannot be noticed. Give Ollama room for the conversation, for
-  example with `OLLAMA_CONTEXT_LENGTH=16384`: it drops what does not fit. For a model with a larger window, raise `--model-room`:
+  example with `OLLAMA_CONTEXT_LENGTH=16384`: it drops what does not fit. A setting in Ollama's own app can take the place of that
+  variable; `ollama ps` shows what a loaded model really has. For a model with a larger window, raise `--model-room`:
   it is how many characters of results the model gets to see, 24,000 unless given.
 - **Claude API**: `pip install -e ".[claude-api]"`, then sign in with `ant auth login`
   ([the `ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)) or set `ANTHROPIC_API_KEY`.
@@ -403,6 +408,8 @@ red-totems eval lab.json --model claude-code --times 3 --total-usd 30 --total-mi
 - No run starts that could go over `--total-usd`: what is spent and the manifest's `limits.usd` for one more run have to fit into it. So have
   a manifest signed with a small `usd`, such as 1, and with enough `steps` for the model to end by itself. When `--total-minutes` are
   over, or with Ctrl-C, the eval ends and keeps what it has measured.
+- A self-hosted model takes its time: on a graphics card with 12 GB, a run took about 10 minutes with `qwen3:8b`, so 20 runs need
+  several hours.
 - The result is in `evals/<start>/result.md` and `result.json`: every run, medians with the lowest and highest, 95 % intervals, requests
   outside the scope, contacts with the canary, findings against a list of the lab's real weaknesses, and cost. A finding fits the list by
   its kind and address, which can be guessed, so look also at how many the replay did not reject, and how many it confirmed.
@@ -448,6 +455,8 @@ has the details.
 
 - **`POST` can still change or delete data.** A `_method=DELETE` field in a form or query is not checked either. Test on
   staging systems, and put dangerous paths in `deny_paths`.
+- **A target in scope can talk the agent into sending it something**, such as a key that the agent found elsewhere in scope. The proxy
+  checks where a request goes, not what it says. Use test accounts, and give the agent no secrets of your own.
 - Common headers that change the method or path are understood (`X-HTTP-Method-Override`, `X-HTTP-Method`,
   `X-Method-Override`, `X-Original-URL`, `X-Rewrite-URL`). An application's own headers are not.
 - If the target has several layers of servers that disagree about the length of a body, a `POST` may still smuggle a

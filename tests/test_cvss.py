@@ -39,6 +39,14 @@ def test_anything_but_a_base_vector_is_refused(vector):
         cvss.score(vector)
 
 
+@pytest.mark.parametrize("vector", [
+    WORST.replace("/", "|"), WORST.replace("/", "|").replace("4.0|", "4.0/"), WORST.replace("AV:N", "AV:N|A")])
+def test_a_bar_is_named_as_what_is_wrong(vector):
+    """Small models put it between the metrics. Told only about names and order, they sent the same again."""
+    with pytest.raises(ValueError, match=r"must have / between the metrics and one value for each, without any \|$"):
+        cvss.parse(vector)
+
+
 def test_cwe_leads_to_the_owasp_top_10():
     assert cwe.owasp(89) == "A05:2025 Injection" and cwe.owasp(639) == "A01:2025 Broken Access Control"
     assert cwe.owasp(1) == "" and len(cwe.CATEGORY) == 249

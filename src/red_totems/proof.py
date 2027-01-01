@@ -91,8 +91,9 @@ _ASK = _object(
 FIELDS: dict[str, str | dict[str, Any]] = {
     "title": "one line: the weakness and where it is",
     "cwe": "the CWE that fits best, such as CWE-89",
-    "cvss": f"your proposal as a CVSS v4.0 base vector, with exactly these metrics in this order: {cvss.PREFIX}"
-            + "/".join(f"{name}:{'|'.join(values)}" for name, values in cvss.METRICS.items()),
+    "cvss": f"your proposal as a CVSS v4.0 base vector, in exactly this form: {cvss.PREFIX}"
+            + "/".join(f"{name}:x" for name in cvss.METRICS) + ". Put one letter for each x: "
+            + "; ".join(f"{name} {', '.join(values[:-1])} or {values[-1]}" for name, values in cvss.METRICS.items()),
     "impact": "what an attacker gains",
     "fix": "how to remove the weakness",
     "attack": {"type": "array", "items": _ASK, "description":
